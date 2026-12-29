@@ -113,6 +113,51 @@ internal static unsafe partial class DockBuilderNative
         return GetNode(nodeId) != null;
     }
 
+    public static void ResizeSplitReferences(uint dockspaceId, Vector2 size)
+    {
+        var root = (DockNodePrefix*)GetNode(dockspaceId);
+        if (root == null || root->Size.X <= 0f || root->Size.Y <= 0f || size.X <= 0f || size.Y <= 0f || root->Size == size)
+            return;
+
+        // ImGui gives the central node the space left after the other panes take their last splitter widths.
+        // Scale those references on a window resize so the central node keeps its share of the workspace.
+        var scale = size / root->Size;
+        ScaleSplitReferences(root->FirstChild, scale);
+        ScaleSplitReferences(root->SecondChild, scale);
+    }
+
+    private static void ScaleSplitReferences(DockNodePrefix* node, Vector2 scale)
+    {
+        if (node == null)
+            return;
+
+        node->SizeRef *= scale;
+        ScaleSplitReferences(node->FirstChild, scale);
+        ScaleSplitReferences(node->SecondChild, scale);
+    }
+
+    // Fields through SizeRef in ImGuiDockNode (imgui_internal.h). Windows is an ImVector with two ints and a pointer.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DockNodePrefix
+    {
+        public uint Id;
+        public int SharedFlags;
+        public int LocalFlags;
+        public int LocalFlagsInWindows;
+        public int MergedFlags;
+        public int State;
+        public DockNodePrefix* Parent;
+        public DockNodePrefix* FirstChild;
+        public DockNodePrefix* SecondChild;
+        public int WindowCount;
+        public int WindowCapacity;
+        public nint WindowData;
+        public nint TabBar;
+        public Vector2 Position;
+        public Vector2 Size;
+        public Vector2 SizeRef;
+    }
+
     [LibraryImport(Library, EntryPoint = "igImHashStr", StringMarshalling = StringMarshalling.Utf8)]
     private static partial uint HashString(string data, nuint dataSize, uint seed);
 

@@ -12,32 +12,38 @@ public partial class SimulationViewer
     {
         float width = Math.Max(1f, ImGui.GetContentRegionAvail().X);
         float font = ImGui.GetFontSize();
-        float gap = Math.Min(width * 0.2f, 3f * font);
-        float column = (width - gap) * 0.5f;
+        bool stacked = width < 18f * font;
+        float gap = (stacked ? 1.5f : 3f) * font;
+        float column = stacked ? width : (width - gap) * 0.5f;
         var start = ImGui.GetCursorScreenPos();
         float inputs = ReactionSideHeight(reaction.Inputs, column);
         float outputs = ReactionSideHeight(reaction.Outputs, column);
-        float height = Math.Max(inputs, outputs);
+        float height = stacked ? inputs + gap + outputs : Math.Max(inputs, outputs);
         bool clicked = false;
         if (rowTitle != null)
         {
             var size = new Vector2(width, height + ImGui.GetTextLineHeightWithSpacing());
             clicked = ImGui.Selectable("##select", false, ImGuiSelectableFlags.None, size);
             ImGui.SetCursorScreenPos(start);
-            ImGui.TextUnformatted(rowTitle);
+            ImGui.TextUnformatted(ImGuiExtensions.Ellipsize(rowTitle, width));
             start = ImGui.GetCursorScreenPos();
         }
 
-        DrawReactionSide(reaction.Inputs, start + new Vector2(0, (height - inputs) / 2), column);
-        DrawReactionSide(reaction.Outputs, start + new Vector2(column + gap, (height - outputs) / 2), column);
+        var inputOffset = stacked ? Vector2.Zero : new Vector2(0f, (height - inputs) / 2f);
+        var outputOffset = stacked ? new Vector2(0f, inputs + gap) : new Vector2(column + gap, (height - outputs) / 2f);
+        DrawReactionSide(reaction.Inputs, start + inputOffset, column);
+        DrawReactionSide(reaction.Outputs, start + outputOffset, column);
 
         var draw = ImGui.GetWindowDrawList();
-        var center = start + new Vector2(width, height) * 0.5f;
-        var tip = center + new Vector2(gap * 0.35f, 0);
-        float head = Math.Min(font * 0.55f, gap * 0.3f);
+        var center = start + new Vector2(width * 0.5f, stacked ? inputs + gap * 0.5f : height * 0.5f);
+        var direction = stacked ? Vector2.UnitY : Vector2.UnitX;
+        var normal = stacked ? Vector2.UnitX : Vector2.UnitY;
+        var tip = center + direction * (gap * 0.35f);
+        float head = font * 0.45f;
         uint grey = ImGui.GetColorU32(ViewerTheme.SecondaryText);
-        draw.AddLine(center - new Vector2(gap * 0.35f, 0), tip - new Vector2(head * 0.75f, 0), grey, font * 0.18f);
-        draw.AddTriangleFilled(tip, tip - new Vector2(head, head * 0.8f), tip - new Vector2(head, -head * 0.8f), grey);
+        draw.AddLine(center - direction * (gap * 0.35f), tip - direction * (head * 0.75f), grey, font * 0.18f);
+        var headBase = tip - direction * head;
+        draw.AddTriangleFilled(tip, headBase + normal * (head * 0.8f), headBase - normal * (head * 0.8f), grey);
 
         ImGui.SetCursorScreenPos(start);
         ImGui.Dummy(new Vector2(width, height));

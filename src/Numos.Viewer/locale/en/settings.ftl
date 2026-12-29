@@ -6,7 +6,6 @@ fullscreen = Fullscreen
 frame-pacing = Frame pacing
 uncap-fps = Uncap FPS
 uncap-fps-tooltip = With VSync off, this can keep a CPU core busy drawing the UI.
-    Ill-advised to use, made accessible just for the love of the game.
 frame-rate-limit = Frame rate limit
 limit-fps-when-unfocused = Limit FPS when unfocused
 limit-fps-when-unfocused-tooltip = Lowers the frame rate while the window is in the background. The simulation still runs at full speed.
@@ -18,8 +17,6 @@ show-fps-overlay = Show FPS overlay
 animate-rate-bars = Animate rate bars
 animate-rate-bars-tooltip = When this is off, the ticks stand still. The caret still shows which way the value moves.
 show-viewport-branding = Show viewport branding
-show-viewport-branding-tooltip = The Numos logo and name in each viewport.
-    How it feels to LARP as an actual CFD tool.
 branding-opacity = Branding opacity
 corner = Corner
 offset-x = Offset X
@@ -27,7 +24,6 @@ offset-y = Offset Y
 logo-size = Logo size
 window-layout = Window layout
 save-current-layout = Save Current Layout
-save-current-layout-tooltip = Numos starts with this layout next time.
 keep-resolution-prompt = Keep this resolution?
 reverting-in-seconds = Reverting in {$seconds} seconds.
 keep-resolution = Keep Resolution

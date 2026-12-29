@@ -29,7 +29,11 @@ slice-plane-cell-count = {$width} × {$height} cells, {$chunks} chunks
 minimum-label = Minimum
 maximum-label = Maximum
 custom-resolution-checkbox = Custom resolution
-default-resolution-levels = {$count} levels (default)
+legend-resolution-levels =
+    { $count ->
+        [one] { $count } level
+       *[other] { $count } levels
+    }
 fixed-range-mode = Fixed
 automatic-range-offset-mode = Automatic ± {$offset}
 automatic-range-mode = Automatic

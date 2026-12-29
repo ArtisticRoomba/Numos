@@ -186,7 +186,7 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     /// </remarks>
     [NumosSerialize]
     [Quantity("velocity")]
-    [Description("Speeds are clamped to this.")]
+    [Description("With sound-speed reduction, the limit applies to the scaled velocity.")]
     [Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public MetrePerSecond MaxVelocity { get; init; } = 5000f;
 

@@ -1,5 +1,3 @@
-viewer-description-line-one = An external viewer for Numos, an engine-agnostic,
-viewer-description-line-two = pseudo-realistic, voxel-based atmospherics simulation library.
 viewer-description = An external viewer for Numos, an engine-agnostic, pseudo-realistic, voxel-based atmospherics simulation library.
 
 about = About

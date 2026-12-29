@@ -19,20 +19,15 @@ public partial class SimulationViewer
     private void RenderSelectedLinkSet(AtmosWorldLinkSetSnapshot selected, bool inspecting)
     {
         ImGui.SeparatorText(Locale.GetString("selected-connection"));
-        if (ImGui.BeginTable(
-                "SelectedTopologyStatus##world",
-                4,
-                ImGuiTableFlags.Borders | ImGuiTableFlags.SizingStretchSame))
+        using (var status = ImGuiExtensions.BeginWrappedDefinitionTable("SelectedTopologyStatus##world"))
         {
-            ImGui.TableNextColumn();
-            ImGuiExtensions.StatusField(Locale.GetString("type"), FormatLinkSetKind(selected.Kind));
-            ImGui.TableNextColumn();
-            ImGuiExtensions.StatusField(Locale.GetString("links"), selected.Links.Count.ToString());
-            ImGui.TableNextColumn();
-            ImGuiExtensions.StatusField(Locale.GetString("common-state-heading"), FormatLinkSetState(selected.State));
-            ImGui.TableNextColumn();
-            ImGuiExtensions.StatusField(Locale.GetString("area"), FormatAreaFraction(selected.Links));
-            ImGui.EndTable();
+            if (status.IsVisible)
+            {
+                ImGuiExtensions.DefinitionRow(Locale.GetString("type"), FormatLinkSetKind(selected.Kind));
+                ImGuiExtensions.DefinitionRow(Locale.GetString("links"), selected.Links.Count.ToString());
+                ImGuiExtensions.DefinitionRow(Locale.GetString("common-state-heading"), FormatLinkSetState(selected.State));
+                ImGuiExtensions.DefinitionRow(Locale.GetString("area"), FormatAreaFraction(selected.Links));
+            }
         }
 
         if (ImGui.CollapsingHeader(Locale.GetString("endpoints")))
@@ -110,7 +105,7 @@ public partial class SimulationViewer
         ImGuiExtensions.QuestionTooltip(Locale.GetString("thermal-conduction-tooltip"));
         ImGui.BeginDisabled(inspecting);
         if (ImGui.SliderFloat(
-                Locale.GetString("opening-area"),
+                ImGuiExtensions.PlaceFieldLabel(Locale.GetString("opening-area"), ImGui.CalcItemWidth(), withHelp: true),
                 ref _document.Topology.AreaFraction,
                 0f,
                 1f,
@@ -131,7 +126,6 @@ public partial class SimulationViewer
             if (focus == PropertiesForm.NewPortal)
                 ImGui.SetScrollHereY(0f);
 
-            ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("pick-portal-endpoints-instructions"));
             RenderPortalEndpointPicks(inspecting);
 
             ImGui.BeginDisabled(
@@ -167,14 +161,15 @@ public partial class SimulationViewer
 
             string[] rotations = ["0°", "90°", "180°", "270°"];
             dockInputChanged |= ImGui.Combo(
-                Locale.GetString("rotation"),
+                ImGuiExtensions.PlaceFieldLabel(Locale.GetString("rotation"), NumericInputWidth),
                 ref _document.Topology.DockRotation,
                 rotations,
                 rotations.Length);
 
             dockInputChanged |= ImGui.Checkbox(Locale.GetString("flip-u"), ref _document.Topology.DockFlipU);
-            ImGui.SameLine();
-            dockInputChanged |= ImGui.Checkbox(Locale.GetString("flip-v"), ref _document.Topology.DockFlipV);
+            string flipV = Locale.GetString("flip-v");
+            SameLineIf(FitsOnLine(ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(flipV).X));
+            dockInputChanged |= ImGui.Checkbox(flipV, ref _document.Topology.DockFlipV);
             if (dockInputChanged)
                 _document.TopologyFeedback = null;
 
@@ -223,6 +218,8 @@ public partial class SimulationViewer
             ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.Focus);
             ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("picking-portal-endpoint", ("number", GetEndpointNumber(target))));
             ImGui.PopStyleColor();
+            if (_document.Surfaces.Count > 1)
+                ImGuiExtensions.QuestionTooltip(Locale.GetString("pick-portal-endpoints-instructions"));
         }
     }
 
@@ -278,11 +275,6 @@ public partial class SimulationViewer
             return;
         }
 
-        if (viewport.IsHovered)
-        {
-            ImGuiExtensions.WrappedTooltip(Locale.GetString("picking-portal-endpoint", ("number", GetEndpointNumber(capture.Target))));
-        }
-
         if (viewport.IsHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
         {
             _voxelDragAnchor = hovered;
@@ -318,7 +310,9 @@ public partial class SimulationViewer
         simulationIndex = Math.Clamp(simulationIndex, 0, _document.Surfaces.Count - 1);
         string simulationLabel = GetSimulationName(_document.Surfaces[simulationIndex].Id);
 
-        if (ImGui.BeginCombo(Locale.GetString("endpoint-simulation", ("label", label)), simulationLabel))
+        string simulationField = ImGuiExtensions.PlaceFieldLabel(
+            Locale.GetString("endpoint-simulation", ("label", label)), ImGui.CalcItemWidth());
+        if (ImGui.BeginCombo(simulationField, simulationLabel))
         {
             for (int index = 0; index < _document.Surfaces.Count; index++)
             {
@@ -340,7 +334,9 @@ public partial class SimulationViewer
         string chunkLabel =
             chunks.Count == 0 ? Locale.GetString("topology-no-chunks") : FormatChunkPosition(chunks[chunkIndex].Position);
 
-        if (ImGui.BeginCombo(Locale.GetString("endpoint-chunk", ("label", label)), chunkLabel))
+        string chunkField = ImGuiExtensions.PlaceFieldLabel(
+            Locale.GetString("endpoint-chunk", ("label", label)), ImGui.CalcItemWidth());
+        if (ImGui.BeginCombo(chunkField, chunkLabel))
         {
             for (int index = 0; index < chunks.Count; index++)
             {
@@ -355,7 +351,8 @@ public partial class SimulationViewer
         }
 
         string[] faces = ["-X", "+X", "-Y", "+Y", "-Z", "+Z"];
-        changed |= ImGui.Combo(Locale.GetString("endpoint-face", ("label", label)), ref face, faces, faces.Length);
+        string faceField = ImGuiExtensions.PlaceFieldLabel(Locale.GetString("endpoint-face", ("label", label)), NumericInputWidth);
+        changed |= ImGui.Combo(faceField, ref face, faces, faces.Length);
         return changed;
     }
 

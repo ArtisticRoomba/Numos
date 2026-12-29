@@ -410,14 +410,16 @@ public partial class SimulationViewer
         newChunkChanged |= ImGui.InputInt(Locale.GetString("new-chunk-x"), ref _document.Chunk.NewX);
         ImGui.SetNextItemWidth(NumericInputWidth);
         newChunkChanged |= ImGui.InputInt(Locale.GetString("new-chunk-y"), ref _document.Chunk.NewY);
-        ImGui.SetNextItemWidth(NumericInputWidth);
-        newChunkChanged |= ImGui.InputInt(Locale.GetString("new-chunk-z"), ref _document.Chunk.NewZ);
+        newChunkChanged |= ImGui.InputInt(
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("new-chunk-z"), NumericInputWidth, withHelp: true),
+            ref _document.Chunk.NewZ);
         ImGui.EndDisabled();
         ImGuiExtensions.QuestionTooltip(Locale.GetString("chunk-grid-position-tooltip"));
 
         ImGui.BeginDisabled(inspecting);
-        ImGui.SetNextItemWidth(NumericInputWidth);
-        newChunkChanged |= ImGui.InputInt(Locale.GetString("initial-room-id"), ref _document.Chunk.NewRoomId);
+        newChunkChanged |= ImGui.InputInt(
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("initial-room-id"), NumericInputWidth, withHelp: true),
+            ref _document.Chunk.NewRoomId);
         ImGui.EndDisabled();
         ImGuiExtensions.QuestionTooltip(Locale.GetString("new-chunk-classification-tooltip"));
 
@@ -474,12 +476,13 @@ public partial class SimulationViewer
 
         ImGui.Spacing();
         ImGui.BeginDisabled(inspecting);
-        ImGui.SetNextItemWidth(NumericInputWidth);
-        if (ImGui.InputInt(Locale.GetString("classification-chunk-fill"), ref _document.Chunk.ToolClassification))
+        if (ImGui.InputInt(
+                ImGuiExtensions.PlaceFieldLabel(Locale.GetString("classification-chunk-fill"), NumericInputWidth, withHelp: true),
+                ref _document.Chunk.ToolClassification))
             _document.ChunkFeedback = null;
 
         ImGui.EndDisabled();
-        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("common-classification-values-description"));
+        ImGuiExtensions.QuestionTooltip(Locale.GetString("common-classification-values-description"));
 
         ImGui.BeginDisabled(inspecting);
         if (ImGui.Button(Locale.GetString("fill-selected-chunk")))
@@ -502,7 +505,7 @@ public partial class SimulationViewer
         if (Gases.Count == 0)
             ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("blank-gas-registry"));
         else
-            RenderGasRegistryTable(inspecting);
+            RenderGasRegistryTable();
 
         DrawFeedback(_document.GasRegistryFeedback);
 
@@ -511,10 +514,10 @@ public partial class SimulationViewer
         bool formChanged = false;
         ImGui.BeginDisabled(inspecting);
         FocusFormHere(focusNewGas);
-        formChanged |= ImGui.InputText(Locale.GetString("new-gas-name"), ref draft.Name, 64);
-        ImGui.SetNextItemWidth(NumericInputWidth);
         formChanged |= ImGui.InputText(
-            Locale.GetString("new-gas-molar-cv"),
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("new-gas-name"), ImGui.CalcItemWidth()), ref draft.Name, 64);
+        formChanged |= ImGui.InputText(
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("new-gas-molar-cv"), NumericInputWidth),
             ref draft.MolarCvText,
             32,
             ImGuiInputTextFlags.CharsScientific);
@@ -522,14 +525,19 @@ public partial class SimulationViewer
         bool cvValid = draft.TryGetMolarCv(out float molarCv);
         ImGuiExtensions.Feedback(cvValid ? null : Locale.GetString("new-gas-molar-cv-error"), true);
 
-        ImGui.SetNextItemWidth(NumericInputWidth);
-        formChanged |= ImGui.InputInt(Locale.GetString("new-gas-liquid-id"), ref draft.LiquidId);
+        formChanged |= ImGui.InputInt(
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("new-gas-liquid-id"), NumericInputWidth, withHelp: true),
+            ref draft.LiquidId);
         ImGui.EndDisabled();
         ImGuiExtensions.QuestionTooltip(Locale.GetString("new-gas-liquid-id-tooltip"));
 
         ImGui.BeginDisabled(inspecting);
-        ImGui.SetNextItemWidth(NumericInputWidth);
-        formChanged |= ImGui.InputFloat(Locale.GetString("new-gas-molar-mass"), ref draft.MolarMass, 0f, 0f, "%.6f");
+        formChanged |= ImGui.InputFloat(
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("new-gas-molar-mass"), NumericInputWidth, withHelp: true),
+            ref draft.MolarMass,
+            0f,
+            0f,
+            "%.6f");
         ImGui.EndDisabled();
         ImGuiExtensions.QuestionTooltip(Locale.GetString("new-gas-molar-mass-tooltip"));
 
@@ -556,7 +564,7 @@ public partial class SimulationViewer
         DrawFeedback(_document.NewGasFeedback);
     }
 
-    private void RenderGasRegistryTable(bool inspecting)
+    private void RenderGasRegistryTable()
     {
         const ImGuiTableFlags flags =
             ImGuiTableFlags.Borders |
@@ -564,8 +572,12 @@ public partial class SimulationViewer
             ImGuiTableFlags.SizingFixedFit;
 
         var registry = Gases;
-        int gasToRemove = -1;
-        using (var table = ImGuiExtensions.BeginTable("GasRegistry##configuration", 5, flags))
+        string cvHeading = Locale.GetString("gas-cv-column");
+        float padding = ImGui.GetStyle().CellPadding.X * 2f;
+        float preferredWidth = ImGui.CalcTextSize(cvHeading).X + ImGui.CalcTextSize("00 00000000").X +
+                               ImGui.GetTextLineHeight() + 4f * padding;
+        bool showCv = ImGui.GetContentRegionAvail().X >= preferredWidth;
+        using (var table = ImGuiExtensions.BeginTable("GasRegistry##configuration", showCv ? 4 : 3, flags))
         {
             if (!table.IsVisible)
                 return;
@@ -573,8 +585,8 @@ public partial class SimulationViewer
             ImGui.TableSetupColumn(Locale.GetString("gas-id-column"));
             ImGui.TableSetupColumn("##colour");
             ImGui.TableSetupColumn(Locale.GetString("gas-name-column"), ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn(Locale.GetString("gas-cv-column"));
-            ImGui.TableSetupColumn("##remove");
+            if (showCv)
+                ImGui.TableSetupColumn(cvHeading);
             ImGui.TableHeadersRow();
 
             float swatchSize = ImGui.GetTextLineHeight();
@@ -591,29 +603,21 @@ public partial class SimulationViewer
                 ImGuiExtensions.ColorSwatch(GetGasColor(gasId), swatchSize);
 
                 ImGui.TableSetColumnIndex(2);
-                ImGui.TextUnformatted(gas.Name ?? string.Empty);
+                if (ImGuiExtensions.SelectableText(gas.Name ?? string.Empty))
+                    SelectTreeNode(TreeNodeId.ForGas(gasId));
 
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip))
                     ImGuiExtensions.TooltipUnformatted(FormatGasDetails(gasId, gas));
 
-                ImGui.TableSetColumnIndex(3);
-                ImGuiExtensions.TextRightAligned(QuantityFormat.Format(gas.MolarHeatCapacityAtConstantVolume, string.Empty));
-
-                ImGui.TableSetColumnIndex(4);
-                ImGui.BeginDisabled(inspecting);
-                if (ImGui.SmallButton(Locale.GetString("remove")))
-                    gasToRemove = gasId;
-
-                ImGui.EndDisabled();
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip | ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGuiExtensions.TooltipUnformatted(Locale.GetString("gas-removal-tooltip"));
+                if (showCv)
+                {
+                    ImGui.TableSetColumnIndex(3);
+                    ImGuiExtensions.TextRightAligned(QuantityFormat.Format(gas.MolarHeatCapacityAtConstantVolume, string.Empty));
+                }
 
                 ImGui.PopID();
             }
         }
-
-        if (gasToRemove >= 0)
-            RemoveProjectGas(gasToRemove);
     }
 
     /// <summary>

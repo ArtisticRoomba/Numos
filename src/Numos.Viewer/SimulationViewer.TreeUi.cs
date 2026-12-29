@@ -145,6 +145,7 @@ public partial class SimulationViewer
         // the full row as its hit area.
         float rowStart = ImGui.GetCursorPosX();
         bool open = ImGui.TreeNodeEx("##node", flags);
+        bool hovered = ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip);
         if (reveal && selected)
             ImGui.SetScrollHereY(0.5f);
 
@@ -156,7 +157,7 @@ public partial class SimulationViewer
         }
 
         ImGui.SameLine(rowStart + ImGui.GetTreeNodeToLabelSpacing());
-        DrawTreeNodeLabel(node);
+        DrawTreeNodeLabel(node, hovered);
 
         if (open && children.Count > 0)
         {
@@ -242,28 +243,12 @@ public partial class SimulationViewer
         _treeShownSelectionRevision = _document.Selection.Revision;
     }
 
-    private void DrawTreeNodeLabel(TreeNode node)
+    private void DrawTreeNodeLabel(TreeNode node, bool hovered)
     {
         var info = TreeNodeKinds.Info[node.Id.Kind];
-        string text = $"{info.Icon} {node.Label}";
-        if (node.ReactionId is { } reactionId)
-        {
-            string label = $"{info.Icon} {FormatReactionId(reactionId)}  {node.Label}";
-            bool clipped = ImGui.CalcTextSize(label).X > ImGui.GetContentRegionAvail().X;
-            ImGui.PushTextWrapPos(-1f);
-            ImGui.TextUnformatted(label);
-            ImGui.PopTextWrapPos();
-            if (clipped)
-                ImGuiExtensions.ItemTooltip(node.Label);
-
-            return;
-        }
-
-        if (node.IsMuted)
-            TextMuted(text);
-        else
-            ImGui.TextUnformatted(text);
-
+        string text = node.ReactionId is { } reactionId
+            ? $"{info.Icon} {FormatReactionId(reactionId)}  {node.Label}"
+            : $"{info.Icon} {node.Label}";
         string? marker = node.Id.Kind switch
         {
             TreeNodeKind.Simulation when node.Simulation == _document.ActiveSimulationId =>
@@ -273,7 +258,25 @@ public partial class SimulationViewer
             _ => null
         };
 
-        if (marker != null)
+        float gap = ImGui.GetStyle().ItemSpacing.X;
+        float width = ImGui.GetContentRegionAvail().X;
+        float labelWidth = ImGui.CalcTextSize(text).X +
+                           (marker != null ? gap + ImGui.CalcTextSize(marker).X : 0f) +
+                           (node.Detail != null ? gap + ImGui.CalcTextSize(node.Detail).X : 0f);
+        bool clipped = labelWidth > width;
+        ImGui.PushTextWrapPos(-1f);
+        string visible = clipped ? ImGuiExtensions.Ellipsize($"{text} {marker} {node.Detail}".TrimEnd(), width) : text;
+        if (node.IsMuted)
+            TextMuted(visible);
+        else
+            ImGui.TextUnformatted(visible);
+
+        if (clipped)
+        {
+            if (hovered)
+                ImGuiExtensions.WrappedTooltip($"{node.Label} {marker} {node.Detail}".TrimEnd());
+        }
+        else if (marker != null)
         {
             ImGui.SameLine();
             ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.SecondaryText);
@@ -281,11 +284,13 @@ public partial class SimulationViewer
             ImGui.PopStyleColor();
         }
 
-        if (node.Detail != null)
+        if (!clipped && node.Detail != null)
         {
             ImGui.SameLine();
             TextMuted(node.Detail);
         }
+
+        ImGui.PopTextWrapPos();
     }
 
     /// <summary>

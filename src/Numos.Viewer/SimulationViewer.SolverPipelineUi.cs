@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text;
 using ImGuiNET;
 using Numos.API;
 using Numos.Viewer.Ui;
@@ -26,23 +27,29 @@ public partial class SimulationViewer
         (string Name, int Interval)? pendingInterval = null;
 
         ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(3f, ImGui.GetStyle().CellPadding.Y));
+        var style = ImGui.GetStyle();
+        const float buttonGap = 2f;
+        const float intervalWidth = 48f;
+        float buttonSize = ImGui.GetFrameHeight();
+        var buttonBox = new Vector2(buttonSize, buttonSize);
+        float actionsWidth = buttonSize * 3f + buttonGap * 2f;
+        float minimumWideWidth = buttonSize + intervalWidth + actionsWidth + 8f * style.CellPadding.X +
+                                 ImGui.CalcTextSize("00000000000000").X;
+        bool compact = ImGui.GetContentRegionAvail().X < minimumWideWidth;
         using (var table = ImGuiExtensions.BeginTable(
                    "SolverPipeline##solver-pipeline",
-                   4,
+                   compact ? 2 : 4,
                    ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.NoSavedSettings))
         {
             if (table.IsVisible)
             {
-                var style = ImGui.GetStyle();
-                const float buttonGap = 2f;
-                float buttonSize = ImGui.GetFrameHeight();
-                var buttonBox = new Vector2(buttonSize, buttonSize);
-                float actionsWidth = buttonSize * 3f + buttonGap * 2f;
-
-                ImGui.TableSetupColumn("##enabled", ImGuiTableColumnFlags.WidthFixed);
+                ImGui.TableSetupColumn("##enabled", ImGuiTableColumnFlags.WidthFixed, buttonSize);
                 ImGui.TableSetupColumn("##stage", ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableSetupColumn("##interval", ImGuiTableColumnFlags.WidthFixed, 80f);
-                ImGui.TableSetupColumn("##actions", ImGuiTableColumnFlags.WidthFixed, actionsWidth);
+                if (!compact)
+                {
+                    ImGui.TableSetupColumn("##interval", ImGuiTableColumnFlags.WidthFixed, intervalWidth);
+                    ImGui.TableSetupColumn("##actions", ImGuiTableColumnFlags.WidthFixed, actionsWidth);
+                }
 
                 for (int index = 0; index < steps.Count; index++)
                 {
@@ -60,41 +67,32 @@ public partial class SimulationViewer
                     ImGui.EndDisabled();
 
                     ImGui.TableSetColumnIndex(1);
-                    var rowStart = ImGui.GetCursorPos();
-                    if (ImGui.Selectable(
-                            "##select",
-                            step.Name == selectedStage,
-                            ImGuiSelectableFlags.AllowOverlap))
+                    string label = catalog ? step.Name : $"{step.Name} ({Locale.GetString("solver-kind-host")})";
+                    string wrapped = WrapStageLabel(label, ImGui.GetContentRegionAvail().X);
+                    if (ImGuiExtensions.SelectableText(wrapped, step.Name == selectedStage, !step.IsEnabled))
                         SelectTreeNode(TreeNodeId.ForSolverStage(step.Name));
 
-                    bool nameHovered = ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip);
-                    ImGui.SetCursorPos(rowStart);
-                    if (step.IsEnabled)
-                        ImGui.TextUnformatted(step.Name);
-                    else
-                        ImGuiExtensions.TextDisabledUnformatted(step.Name);
-
-                    if (!catalog)
-                    {
-                        ImGui.SameLine(0f, 6f);
-                        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("solver-kind-host"));
-                    }
-
-                    if (nameHovered)
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip))
                         ImGuiExtensions.WrappedTooltip(SolverPipelineEditor.Describe(step.Name), step.Name);
 
-                    ImGui.TableSetColumnIndex(2);
+                    if (!compact)
+                        ImGui.TableSetColumnIndex(2);
+
                     int interval = step.Interval;
                     ImGui.BeginDisabled(inspecting);
-                    ImGui.SetNextItemWidth(-1f);
+                    ImGui.SetNextItemWidth(compact ? Math.Min(intervalWidth, ImGui.GetContentRegionAvail().X) : -1f);
                     ImGui.InputInt("##interval", ref interval, 0, 0);
                     if (ImGui.IsItemDeactivatedAfterEdit() && interval >= 1 && interval != step.Interval)
                         pendingInterval = (step.Name, interval);
 
                     ImGui.EndDisabled();
-                    ImGuiExtensions.ItemTooltip(Locale.GetString("solver-interval-tooltip"));
+                    ImGuiExtensions.ItemTooltip(Locale.GetString("properties-interval-ticks"));
 
-                    ImGui.TableSetColumnIndex(3);
+                    if (compact)
+                        SameLineIf(FitsOnLine(actionsWidth));
+                    else
+                        ImGui.TableSetColumnIndex(3);
+
                     ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(buttonGap, style.ItemSpacing.Y));
                     ImGui.BeginDisabled(inspecting || index == 0);
                     if (ImGui.ArrowButton("##up", ImGuiDir.Up))
@@ -143,12 +141,31 @@ public partial class SimulationViewer
             ImGui.PopStyleColor();
         }
 
-        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("select-stage-description-settings"));
-
         ImGui.Separator();
         RenderSolverAddStage(steps, inspecting, focusAddStage);
         RenderCatalogSolvers(steps, inspecting);
         RenderSolverPresets(steps, inspecting);
+    }
+
+    private static string WrapStageLabel(string label, float width)
+    {
+        StringBuilder? wrapped = null;
+        int start = 0;
+        while (ImGui.CalcTextSize(label[start..]).X > width)
+        {
+            int split = label.LastIndexOf('-');
+            while (split > start && ImGui.CalcTextSize(label[start..(split + 1)]).X > width)
+                split = label.LastIndexOf('-', split - 1);
+
+            if (split <= start)
+                break;
+
+            wrapped ??= new StringBuilder(label.Length + 2);
+            wrapped.Append(label, start, split + 1 - start).Append('\n');
+            start = split + 1;
+        }
+
+        return wrapped?.Append(label.AsSpan(start)).ToString() ?? label;
     }
 
     /// <summary>
@@ -185,7 +202,7 @@ public partial class SimulationViewer
         ImGui.Spacing();
         ImGui.AlignTextToFramePadding();
         ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("catalog-solvers"));
-        ImGui.SameLine();
+        SameLineIf(FitsOnLine(ButtonWidth(Locale.GetString("load-solvers-menu"))));
         RenderLoadSolversButton();
 
         IReadOnlyList<string> addable = SolverPipelineEditor.GetAddableCatalogSolvers(steps);
@@ -207,12 +224,15 @@ public partial class SimulationViewer
             ImGui.PushID(name);
             float rowEnd = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
             ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(name);
+            ImGuiExtensions.TextWrappedUnformatted(WrapStageLabel(name, ImGui.GetContentRegionAvail().X));
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip) && AtmosSolverCatalog.TryGet(name, out var descriptor))
                 ImGuiExtensions.WrappedTooltip(DescribeCatalogPlacement(descriptor), name);
 
-            ImGui.SameLine();
-            ImGui.SetCursorPosX(MathF.Max(ImGui.GetCursorPosX(), rowEnd - addWidth));
+            if (FitsOnLine(addWidth))
+            {
+                ImGui.SameLine();
+                ImGui.SetCursorPosX(rowEnd - addWidth);
+            }
             if (ImGui.Button(Locale.GetString("common-add")))
                 pendingAdd = name;
 
@@ -356,10 +376,9 @@ public partial class SimulationViewer
 
         var style = ImGui.GetStyle();
         float addWidth = ImGui.CalcTextSize(Locale.GetString("common-add")).X + style.FramePadding.X * 2f;
-        float markerWidth = ImGui.CalcTextSize("(?)").X + style.ItemSpacing.X * 3f;
         float comboWidth = MathF.Max(
             80f,
-            ImGui.GetContentRegionAvail().X - addWidth - markerWidth - style.ItemSpacing.X);
+            ImGui.GetContentRegionAvail().X - addWidth - style.ItemSpacing.X);
 
         ImGui.BeginDisabled(inspecting);
         FocusFormHere(focus);
@@ -392,7 +411,6 @@ public partial class SimulationViewer
 
         ImGui.EndDisabled();
         ImGui.EndDisabled();
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("add-stage-help"));
     }
 
     private void RenderSolverPresets(IReadOnlyList<AtmosWorldSolverStep> steps, bool inspecting)

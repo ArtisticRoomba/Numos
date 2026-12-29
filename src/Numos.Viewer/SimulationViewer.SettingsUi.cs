@@ -13,6 +13,7 @@ public partial class SimulationViewer
     private bool _requestResolutionConfirmation;
     private double _resolutionChangedAt;
     private bool _resolutionConfirmationPending;
+    private Vector2 _settingsWorkSize;
 
     private void RenderProgramSettingsPanel()
     {
@@ -20,25 +21,24 @@ public partial class SimulationViewer
             return;
 
         var viewport = ImGui.GetMainViewport();
+        var maxSize = Vector2.Max(Vector2.One, viewport.WorkSize - new Vector2(16f));
+        ImGui.SetNextWindowSizeConstraints(Vector2.Min(new Vector2(420, 230), maxSize), maxSize);
+        ImGui.SetNextWindowSize(Vector2.Min(new Vector2(760, 430), maxSize), ImGuiCond.FirstUseEver);
         ImGui.SetNextWindowPos(
-            viewport.Pos + viewport.Size * 0.5f,
-            ImGuiCond.Appearing,
+            viewport.WorkPos + viewport.WorkSize * 0.5f,
+            _settingsWorkSize == viewport.WorkSize ? ImGuiCond.Appearing : ImGuiCond.Always,
             new Vector2(0.5f, 0.5f));
+        _settingsWorkSize = viewport.WorkSize;
 
         using var window = ImGuiExtensions.BeginWindow(
-            "program-settings",
-            Locale.GetString("common-configure"),
-            ref _showProgramSettingsPanel,
-            new Vector2(460, 120),
-            new Vector2(760, 430));
+            $"{Locale.GetString("common-configure")}###program-settings",
+            ref _showProgramSettingsPanel);
 
         if (!window.IsVisible)
             return;
 
-        ImGui.BeginChild(
-            "SettingsCategories##program-settings",
-            new Vector2(180, 0),
-            ImGuiChildFlags.Borders);
+        float categoriesWidth = Math.Min(180f, ImGui.GetContentRegionAvail().X * 0.30f);
+        ImGui.BeginChild("SettingsCategories##program-settings", new Vector2(categoriesWidth, 0), ImGuiChildFlags.Borders);
 
         if (ImGui.Selectable(Locale.GetString("graphics"), _programSettingsTab == 0))
             _programSettingsTab = 0;
@@ -75,8 +75,7 @@ public partial class SimulationViewer
         if (resolutionSelectorDisabled)
             ImGui.BeginDisabled();
 
-        ImGui.SetNextItemWidth(220f);
-        if (ImGui.BeginCombo(Locale.GetString("target-resolution"), resolutionLabel))
+        if (ImGui.BeginCombo(ImGuiExtensions.PlaceFieldLabel(Locale.GetString("target-resolution"), 220f), resolutionLabel))
         {
             for (int index = 0; index < resolutions.Length; index++)
             {
@@ -107,8 +106,7 @@ public partial class SimulationViewer
         if (_uncappedFps)
             ImGui.BeginDisabled();
 
-        ImGui.SetNextItemWidth(220f);
-        ImGui.SliderInt(Locale.GetString("frame-rate-limit"), ref _targetFps, 30, 240);
+        ImGui.SliderInt(ImGuiExtensions.PlaceFieldLabel(Locale.GetString("frame-rate-limit"), 220f), ref _targetFps, 30, 240);
 
         if (_uncappedFps)
             ImGui.EndDisabled();
@@ -119,8 +117,8 @@ public partial class SimulationViewer
         if (!_limitFpsWhenUnfocused)
             ImGui.BeginDisabled();
 
-        ImGui.SetNextItemWidth(220f);
-        ImGui.SliderInt(Locale.GetString("unfocused-frame-rate"), ref _unfocusedFps, 1, 60);
+        ImGui.SliderInt(
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("unfocused-frame-rate"), 220f), ref _unfocusedFps, 1, 60);
 
         if (!_limitFpsWhenUnfocused)
             ImGui.EndDisabled();
@@ -142,9 +140,8 @@ public partial class SimulationViewer
     {
         ImGui.SeparatorText(Locale.GetString("interface"));
 
-        ImGui.SetNextItemWidth(220f);
         if (ImGui.BeginCombo(
-                Locale.GetString("language"),
+                ImGuiExtensions.PlaceFieldLabel(Locale.GetString("language"), 220f),
                 Locale.GetCultureDisplayName(Locale.CurrentCulture.Name)))
         {
             foreach (string culture in Locale.AvailableCultures)
@@ -170,12 +167,16 @@ public partial class SimulationViewer
 
         ImGui.Spacing();
         ImGui.Checkbox(Locale.GetString("show-viewport-branding"), ref _showViewportBranding);
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("show-viewport-branding-tooltip"));
 
-        ImGui.SetNextItemWidth(220f);
-        ImGui.SliderFloat(Locale.GetString("branding-opacity"), ref _viewportBrandingOpacityPercent, 0f, 100f, "%.0f%%");
-        ImGui.SetNextItemWidth(220f);
-        if (ImGui.BeginCombo(Locale.GetString("corner"), GetViewportBrandingCornerLabel(_viewportBrandingCorner)))
+        ImGui.SliderFloat(
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("branding-opacity"), 220f),
+            ref _viewportBrandingOpacityPercent,
+            0f,
+            100f,
+            "%.0f%%");
+        if (ImGui.BeginCombo(
+                ImGuiExtensions.PlaceFieldLabel(Locale.GetString("corner"), 220f),
+                GetViewportBrandingCornerLabel(_viewportBrandingCorner)))
         {
             foreach (var corner in Enum.GetValues<ViewportBrandingCorner>())
             {
@@ -190,18 +191,16 @@ public partial class SimulationViewer
             ImGui.EndCombo();
         }
 
-        ImGui.SetNextItemWidth(220f);
-        ImGui.SliderFloat(Locale.GetString("offset-x"), ref _viewportBrandingOffsetX, 0f, 500f, "%.0f px");
-        ImGui.SetNextItemWidth(220f);
-        ImGui.SliderFloat(Locale.GetString("offset-y"), ref _viewportBrandingOffsetY, 0f, 500f, "%.0f px");
-        ImGui.SetNextItemWidth(220f);
-        ImGui.SliderFloat(Locale.GetString("logo-size"), ref _viewportBrandingSizePercent, 1f, 25f, "%.0f%%");
+        ImGui.SliderFloat(
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("offset-x"), 220f), ref _viewportBrandingOffsetX, 0f, 500f, "%.0f px");
+        ImGui.SliderFloat(
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("offset-y"), 220f), ref _viewportBrandingOffsetY, 0f, 500f, "%.0f px");
+        ImGui.SliderFloat(
+            ImGuiExtensions.PlaceFieldLabel(Locale.GetString("logo-size"), 220f), ref _viewportBrandingSizePercent, 1f, 25f, "%.0f%%");
 
         ImGui.SeparatorText(Locale.GetString("window-layout"));
         if (ImGui.Button(Locale.GetString("save-current-layout")))
             SaveCurrentLayout();
-
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("save-current-layout-tooltip"));
 
         if (ImGui.Button(Locale.GetString("layout-reset-menu")))
             RequestLayoutReset();

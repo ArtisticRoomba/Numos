@@ -27,7 +27,7 @@ timeline-through-operation = After operation #{ $sequence }
 timeline-start-button = Start
 timeline-back-button = Back
 timeline-step-milliseconds = ms per step
-timeline-step-description = How far Back and Forward step, rounded to whole ticks (now { $ticks }).
+timeline-step-description = Rounded to whole ticks ({ $ticks } at this tick rate).
 timeline-play-button = Play
 timeline-forward-button = Forward
 timeline-return-to-head-button = Return to Head
@@ -43,12 +43,16 @@ timeline-verification = VERIFICATION
 timeline-done-in-tick = Recorded at tick { $tick } ({ $count })
 timeline-no-external-operations-recorded = No operations were recorded in this tick.
 timeline-selected-operation = Selected operation
+timeline-recorded-data = Recorded data
 timeline-operation = OPERATION
 timeline-done-in-tick-label = RECORDED AT
 timeline-order = ORDER
 timeline-inspect-after-operation = Inspect After Operation
 timeline-recorded-mixture-empty = The recorded mixture is empty.
 timeline-recorded-amount = Recorded amount { $amount } mol
+timeline-create-chunk = Add chunk { $position }
+timeline-remove-chunk = Remove chunk { $position }
+timeline-classify-chunk = Fill chunk { $position } with { $classification }
 timeline-set-solver-layout =
     SetSolverLayout ({ $count ->
         [one] { $count } stage

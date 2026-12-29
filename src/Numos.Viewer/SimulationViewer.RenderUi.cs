@@ -1163,7 +1163,7 @@ public partial class SimulationViewer
         bool inKilopascals = legend.Units == "Pa";
         float scale = inKilopascals ? QuantityFormat.KilopascalsPerPascal : 1f;
         string units = inKilopascals ? "kPa" : legend.Units;
-        ImGui.TextUnformatted(
+        ImGuiExtensions.TextWrappedUnformatted(
             string.IsNullOrWhiteSpace(units)
                 ? legend.Title
                 : $"{legend.Title} ({units})");
@@ -1177,37 +1177,18 @@ public partial class SimulationViewer
                 _drawData.BelowRangeCellCount > 0,
                 _drawData.AboveRangeCellCount > 0);
 
-            using (var readout = ImGuiExtensions.BeginWrappedDefinitionTable("legend-readout"))
-            {
-                if (readout.IsVisible)
-                {
-                    var range = legend.Range;
-                    ImGuiExtensions.DefinitionRow(Locale.GetString("common-range"), FormatLegendRangeMode(units, scale));
-                    ImGuiExtensions.DefinitionRow(
-                        Locale.GetString("minimum-label"),
-                        QuantityFormat.Format(range.Minimum * scale, units));
-
-                    ImGuiExtensions.DefinitionRow(
-                        Locale.GetString("maximum-label"),
-                        QuantityFormat.Format(range.Maximum * scale, units));
-
-                    string? clipped = FormatClippedCells(_drawData.AboveRangeCellCount, _drawData.BelowRangeCellCount);
-                    if (clipped != null)
-                        ImGuiExtensions.DefinitionRow(Locale.GetString("legend-clipped-label"), clipped);
-                }
-            }
+            RenderLegendRangeReadout(legend.Range, units, scale);
 
             RenderLegendValueStates(_drawData);
             RenderLegendBoundsControls(legend.Range, scale);
 
-            ImGui.Checkbox(
-                Locale.GetString("custom-resolution-checkbox") + "##legend-resolution-enabled",
+            ImGuiExtensions.WrappedCheckbox(
+                Locale.GetString("custom-resolution-checkbox"),
+                "legend-resolution-enabled",
                 ref _legendResolutionEnabled);
 
-            // A diverging map rounds an even level count up, so both texts show the count the map uses, and the
-            // slider keeps the value the user set.
-            int levels = legend.Range.Resolution;
-            ImGui.SameLine();
+            // A diverging map rounds even counts up. Show the effective count without changing the slider setting.
+            string levels = Locale.GetString("legend-resolution-levels", ("count", legend.Range.Resolution));
             if (_legendResolutionEnabled)
             {
                 ImGui.SetNextItemWidth(-1f);
@@ -1216,11 +1197,11 @@ public partial class SimulationViewer
                     ref _legendResolution,
                     1,
                     256,
-                    string.Create(CultureInfo.InvariantCulture, $"{levels} levels"));
+                    levels);
             }
             else
             {
-                ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("default-resolution-levels", ("count", levels)));
+                ImGuiExtensions.TextDisabledUnformatted(levels);
             }
 
             return;
@@ -1236,6 +1217,38 @@ public partial class SimulationViewer
         }
 
         RenderLegendValueStates(_drawData);
+    }
+
+    private void RenderLegendRangeReadout(VisualizationRange range, string units, float scale)
+    {
+        (string Label, string Value)[] rows =
+        [
+            (Locale.GetString("common-range"), FormatLegendRangeMode(units, scale)),
+            (Locale.GetString("minimum-label"), QuantityFormat.Format(range.Minimum * scale, units)),
+            (Locale.GetString("maximum-label"), QuantityFormat.Format(range.Maximum * scale, units))
+        ];
+        string? clipped = FormatClippedCells(_drawData!.AboveRangeCellCount, _drawData.BelowRangeCellCount);
+        bool stacked = ImGui.GetContentRegionAvail().X < 12f * ImGui.GetFontSize();
+        if (stacked)
+        {
+            foreach (var row in rows)
+                ImGuiExtensions.StatusField(row.Label, row.Value);
+
+            if (clipped != null)
+                ImGuiExtensions.StatusField(Locale.GetString("legend-clipped-label"), clipped);
+
+            return;
+        }
+
+        using var readout = ImGuiExtensions.BeginWrappedDefinitionTable("legend-readout");
+        if (!readout.IsVisible)
+            return;
+
+        foreach (var row in rows)
+            ImGuiExtensions.DefinitionRow(row.Label, row.Value);
+
+        if (clipped != null)
+            ImGuiExtensions.DefinitionRow(Locale.GetString("legend-clipped-label"), clipped);
     }
 
     private void RenderLegendValueStates(SimulationDrawData frame)
@@ -1341,7 +1354,7 @@ public partial class SimulationViewer
     private void RenderLegendBoundsControls(VisualizationRange currentRange, float scale)
     {
         bool automaticBounds = _legendAutomaticBounds;
-        if (ImGui.Checkbox(Locale.GetString("automatic-bounds-checkbox") + "##legend-automatic-bounds", ref automaticBounds))
+        if (ImGuiExtensions.WrappedCheckbox(Locale.GetString("automatic-bounds-checkbox"), "legend-automatic-bounds", ref automaticBounds))
         {
             _legendAutomaticBounds = automaticBounds;
             if (!automaticBounds)
@@ -1355,9 +1368,10 @@ public partial class SimulationViewer
 
         if (_legendAutomaticBounds)
         {
-            ImGui.SetNextItemWidth(NumericInputWidth);
             float offset = _legendAutomaticRangeOffset * scale;
-            if (ImGui.InputFloat(Locale.GetString("offset-label") + "##legend-range-offset", ref offset))
+            if (ImGui.InputFloat(
+                    ImGuiExtensions.PlaceFieldLabel(Locale.GetString("offset-label") + "##legend-range-offset", NumericInputWidth, withHelp: true),
+                    ref offset))
             {
                 _legendAutomaticRangeOffset = Math.Max(offset / scale, 0f);
                 _legendRangeRevision++;
@@ -1368,17 +1382,19 @@ public partial class SimulationViewer
             return;
         }
 
-        ImGui.SetNextItemWidth(NumericInputWidth);
         float minimum = _legendMinimum * scale;
-        if (ImGui.InputFloat(Locale.GetString("minimum-short-label") + "##legend-minimum", ref minimum))
+        if (ImGui.InputFloat(
+                ImGuiExtensions.PlaceFieldLabel(Locale.GetString("minimum-short-label") + "##legend-minimum", NumericInputWidth),
+                ref minimum))
         {
             _legendMinimum = Math.Min(minimum / scale, _legendMaximum);
             _legendRangeRevision++;
         }
 
-        ImGui.SetNextItemWidth(NumericInputWidth);
         float maximum = _legendMaximum * scale;
-        if (ImGui.InputFloat(Locale.GetString("maximum-short-label") + "##legend-maximum", ref maximum))
+        if (ImGui.InputFloat(
+                ImGuiExtensions.PlaceFieldLabel(Locale.GetString("maximum-short-label") + "##legend-maximum", NumericInputWidth),
+                ref maximum))
         {
             _legendMaximum = Math.Max(maximum / scale, _legendMinimum);
             _legendRangeRevision++;
@@ -1404,7 +1420,7 @@ public partial class SimulationViewer
         const float capWidth = 8f;
         float leftCap = clippedBelow ? capWidth : 0f;
         float rightCap = clippedAbove ? capWidth : 0f;
-        float width = Math.Max(ImGui.GetContentRegionAvail().X - leftCap - rightCap, 160f);
+        float width = Math.Max(ImGui.GetContentRegionAvail().X - leftCap - rightCap, 1f);
         var topLeft = ImGui.GetCursorScreenPos() + new Vector2(leftCap, 0f);
         var bottomRight = topLeft + new Vector2(width, barHeight);
         var drawList = ImGui.GetWindowDrawList();
@@ -1445,8 +1461,7 @@ public partial class SimulationViewer
 
         ImGui.Dummy(new Vector2(leftCap + width + rightCap, barHeight + labelHeight));
 
-        // The end labels always draw; interior labels are dropped when they would collide with a neighbour, which
-        // happens once units are appended on a narrow panel.
+        // The readout below the gradient gives both endpoints when their labels do not fit here.
         IReadOnlyList<VisualizationLegendEntry> entries = legend.Entries;
         int first = -1;
         int last = -1;
@@ -1469,6 +1484,9 @@ public partial class SimulationViewer
         float labelY = bottomRight.Y + 1f;
 
         string firstLabel = GetGradientLabel(entries[first], units, scale);
+        if (ImGui.CalcTextSize(firstLabel).X > width)
+            return;
+
         float firstX = GetGradientLabelX(entries[first], firstLabel, legend, topLeft.X, bottomRight.X, width);
         float firstEnd = firstX + ImGui.CalcTextSize(firstLabel).X;
         drawList.AddText(new Vector2(firstX, labelY), textColor, firstLabel);

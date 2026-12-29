@@ -1,15 +1,12 @@
 ﻿move-up = Move Up
 move-down = Move Down
 remove-stage = Remove Stage
-solver-interval-tooltip = Ticks between runs of this stage.
 host-stage-removal-unavailable = Added by the host, so it can't be removed here.
 solver-kind-catalog = Catalog
 solver-kind-host = Host
-select-stage-description-settings = No stage selected.
 every-stage-in-pipeline = All built-in stages are in use.
 solver-edit-reactions = Edit Reactions
 add-stage-placeholder = Add stage...
-add-stage-help = Adds the stage, enabled, in its usual spot.
 transport = Gas transport:
 layout-euler = Euler
 layout-legacy = Legacy

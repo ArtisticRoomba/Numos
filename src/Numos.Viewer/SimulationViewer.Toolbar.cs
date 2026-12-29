@@ -13,11 +13,6 @@ public partial class SimulationViewer
     private const float BusyBarSpacing = 6f;
 
     /// <summary>
-    ///     The number of icon buttons that <see cref="RenderToolbarRightGroup" /> draws. The group width uses it.
-    /// </summary>
-    private const int ToolbarRightIconButtons = 2;
-
-    /// <summary>
     ///     Space on each side of an icon in a square toolbar button. The 13 px icon cell plus this on both sides gives
     ///     an odd button size, so the icon lands on whole pixels.
     /// </summary>
@@ -34,7 +29,35 @@ public partial class SimulationViewer
     {
         var viewport = ImGui.GetMainViewport();
         float buttonSize = Icons.Advance + ToolbarIconPadding * 2f;
-        float height = buttonSize + ToolbarPadding.Y * 2f;
+        var style = ImGui.GetStyle();
+        float gap = style.ItemSpacing.X;
+        float available = viewport.WorkSize.X - ToolbarPadding.X * 2f;
+        string runText = $"{Icons.Play} {Locale.GetString("run")}";
+        string pauseText = $"{Icons.Pause} {Locale.GetString("common-pause")}";
+        string stepText = $"{Icons.StepForward} {Locale.GetString("step")}";
+        float runWidth = Math.Max(ButtonWidth(runText), ButtonWidth(pauseText));
+        float filesAndRunWidth = 3f * buttonSize + 3f * gap + ToolbarGroupSpacing + 1f + runWidth + ButtonWidth(stepText);
+
+        var readouts = MeasureToolbarReadouts();
+        float readoutWidth = ImGui.CalcTextSize(Locale.GetString("common-state-heading")).X + readouts.State +
+                             ImGui.CalcTextSize(Locale.GetString("toolbar-tick")).X + readouts.Tick + readouts.Speed +
+                             2f * gap + ToolbarGroupSpacing;
+        string? unseenLabel = GetUnseenMessagesLabel(out bool unseenErrors);
+        string? unseenText = unseenLabel == null ? null : $"{(unseenErrors ? Icons.CircleX : Icons.TriangleAlert)} {unseenLabel}";
+        float rightWidth = 2f * buttonSize + gap + (unseenText == null ? 0f : ButtonWidth(unseenText) + gap);
+
+        float toolsWidth = VoxelTools.All.Count * (buttonSize + gap) - gap;
+        float fieldWidth = ImGui.CalcTextSize("000000.0").X + 2f * style.FramePadding.X;
+        float optionsWidth = MeasureToolbarToolOptions(buttonSize, fieldWidth);
+        float toolsAndOptionsWidth = toolsWidth + (optionsWidth > 0f ? ToolbarGroupSpacing + optionsWidth : 0f);
+        float headWidth = filesAndRunWidth + ToolbarGroupSpacing + readoutWidth + ToolbarGroupSpacing + rightWidth;
+        bool separateReadouts = headWidth > available;
+        bool separateRight = filesAndRunWidth + ToolbarGroupSpacing + rightWidth > available;
+        bool separateTools = separateReadouts || headWidth + ToolbarGroupSpacing + 1f + toolsAndOptionsWidth > available;
+        bool separateOptions = separateTools && toolsAndOptionsWidth > available && optionsWidth > 0f;
+        int extraRows = (separateTools ? 1 : 0) + (separateReadouts ? 1 : 0) +
+                        (separateOptions ? 1 : 0) + (separateRight ? 1 : 0);
+        float height = buttonSize + ToolbarPadding.Y * 2f + extraRows * (buttonSize + style.ItemSpacing.Y);
 
         const ImGuiWindowFlags flags =
             ImGuiWindowFlags.NoScrollbar |
@@ -57,49 +80,61 @@ public partial class SimulationViewer
         ImGui.PopStyleVar();
 
         if (open)
-            RenderToolbarContents(buttonSize);
+        {
+            bool inspecting = IsInspecting;
+            RenderToolbarFileActions(buttonSize);
+            ToolbarSeparator(buttonSize);
+            RenderToolbarRunControls(buttonSize, _simulation != null && !inspecting, runText, pauseText, stepText, runWidth);
+
+            if (!separateReadouts)
+            {
+                ImGui.SameLine(0f, ToolbarGroupSpacing);
+                RenderToolbarReadouts(_frame.HasProject, inspecting, readouts);
+            }
+
+            if (separateTools)
+            {
+                RenderToolbarRightGroup(buttonSize, rightWidth, unseenText, unseenErrors, separateRight);
+                if (separateReadouts)
+                {
+                    ImGui.Dummy(new Vector2(0f, buttonSize));
+                    ImGui.SameLine(0f, 0f);
+                    RenderToolbarReadouts(_frame.HasProject, inspecting, readouts);
+                }
+            }
+            else
+            {
+                ToolbarSeparator(buttonSize);
+            }
+
+            RenderToolbarTools(buttonSize, fieldWidth, separateOptions);
+            if (!separateTools)
+                RenderToolbarRightGroup(buttonSize, rightWidth, unseenText, unseenErrors, false);
+        }
 
         ImGui.End();
     }
 
-    private void RenderToolbarContents(float buttonSize)
+    private void RenderToolbarFileActions(float buttonSize)
     {
-        var style = ImGui.GetStyle();
-
-        // Puts the text baseline of this row in the middle of the buttons, which are taller than a text line.
-        ImGui.PushStyleVar(
-            ImGuiStyleVar.FramePadding,
-            new Vector2(style.FramePadding.X, (buttonSize - ImGui.GetTextLineHeight()) * 0.5f));
-
-        ImGui.AlignTextToFramePadding();
-        ImGui.PopStyleVar();
-
-        bool hasProject = _frame.HasProject;
-        bool inspecting = IsInspecting;
-        bool busy = IsBusy;
-        bool hasSimulation = _simulation != null;
-
-        if (ToolbarIconButton(Icons.FilePlus, "toolbar-new", Locale.GetString("toolbar-new-tooltip"), buttonSize))
+        if (ToolbarIconButton(Icons.FilePlus, "toolbar-new", Locale.GetString("common-new-simulation"), buttonSize))
             RequestCreateProject();
 
         ImGui.SameLine();
-        if (ToolbarIconButton(Icons.FolderOpen, "toolbar-open", Locale.GetString("toolbar-open-tooltip"), buttonSize))
+        if (ToolbarIconButton(Icons.FolderOpen, "toolbar-open", Locale.GetString("open-replay"), buttonSize))
             RequestOpenReplay();
 
         ImGui.SameLine();
-        ImGui.BeginDisabled(!hasProject || busy);
-        if (ToolbarIconButton(Icons.Save, "toolbar-save", Locale.GetString("toolbar-save-tooltip"), buttonSize))
+        ImGui.BeginDisabled(!_frame.HasProject || IsBusy);
+        if (ToolbarIconButton(Icons.Save, "toolbar-save", Locale.GetString("save-replay"), buttonSize))
             RequestSaveReplay();
 
         ImGui.EndDisabled();
+    }
 
-        ToolbarSeparator(buttonSize);
-        RenderToolbarRunControls(buttonSize, hasSimulation && !inspecting);
-
-        ImGui.SameLine(0f, ToolbarGroupSpacing);
-        RenderToolbarReadouts(hasProject, inspecting);
-
-        ToolbarSeparator(buttonSize);
+    private void RenderToolbarTools(float buttonSize, float fieldWidth, bool separateOptions)
+    {
+        bool hasSimulation = _simulation != null;
         bool editingBlocked = IsEditingBlocked;
         for (int index = 0; index < VoxelTools.All.Count; index++)
         {
@@ -113,10 +148,8 @@ public partial class SimulationViewer
         }
 
         ImGui.BeginDisabled(!VoxelTools.IsEnabled(_voxelEditTool, hasSimulation, editingBlocked));
-        RenderToolbarToolOptions(buttonSize);
+        RenderToolbarToolOptions(buttonSize, fieldWidth, separateOptions);
         ImGui.EndDisabled();
-
-        RenderToolbarRightGroup(buttonSize);
     }
 
     /// <summary>
@@ -124,20 +157,12 @@ public partial class SimulationViewer
     ///     history. The Timeline has its own transport for that. While the host steps many ticks, the button shows
     ///     Pause so the step can be stopped. Other busy jobs disable both.
     /// </summary>
-    private void RenderToolbarRunControls(float buttonSize, bool canRun)
+    private void RenderToolbarRunControls(float buttonSize, bool canRun, string runText, string pauseText, string stepText, float runWidth)
     {
         var state = _frame.RunState;
         bool advancing = state == WorkbenchRunState.Busy && _frame.BusyLabel == WorkbenchHost.AdvanceJobLabel;
         bool paused = state == WorkbenchRunState.Paused;
         canRun &= paused || state == WorkbenchRunState.Running || advancing;
-        var style = ImGui.GetStyle();
-        string runText = $"{Icons.Play} {Locale.GetString("run")}";
-        string pauseText = $"{Icons.Pause} {Locale.GetString("common-pause")}";
-
-        // One width for both labels, so the controls after it do not move when the state flips.
-        float runWidth = Math.Max(ImGui.CalcTextSize(runText).X, ImGui.CalcTextSize(pauseText).X) +
-                         style.FramePadding.X * 2f;
-
         ImGui.BeginDisabled(!canRun);
         if (ImGui.Button($"{(paused ? runText : pauseText)}##toolbar-run", new Vector2(runWidth, buttonSize)))
         {
@@ -149,7 +174,7 @@ public partial class SimulationViewer
 
         ImGui.SameLine();
         ImGui.BeginDisabled(!paused);
-        if (ImGui.Button($"{Icons.StepForward} {Locale.GetString("step")}##toolbar-step", new Vector2(0f, buttonSize)))
+        if (ImGui.Button($"{stepText}##toolbar-step", new Vector2(0f, buttonSize)))
         {
             _host.Step(
                 1,
@@ -166,20 +191,11 @@ public partial class SimulationViewer
         ImGui.EndDisabled();
     }
 
-    /// <summary>
-    ///     Draws the STATE, TICK, and SPEED readouts. Each value gets a fixed width, so a longer state or tick does not
-    ///     shift the tool buttons. A busy host shows its job as the state, followed by a progress bar when the job
-    ///     reports progress.
-    /// </summary>
-    private void RenderToolbarReadouts(bool hasProject, bool inspecting)
+    private (float State, float Tick, float Speed) MeasureToolbarReadouts()
     {
-        string noValue = Locale.GetString("toolbar-no-value");
-        string inspectingText = Locale.GetString("common-inspecting-history");
-        string pausedText = Locale.GetString("paused");
-        string runningText = Locale.GetString("running");
         float stateWidth = Math.Max(
-            ImGui.CalcTextSize(inspectingText).X,
-            Math.Max(ImGui.CalcTextSize(pausedText).X, ImGui.CalcTextSize(runningText).X));
+            ImGui.CalcTextSize(Locale.GetString("common-inspecting-history")).X,
+            Math.Max(ImGui.CalcTextSize(Locale.GetString("paused")).X, ImGui.CalcTextSize(Locale.GetString("running")).X));
 
         foreach (string key in HostJobLabels.LocaleKeys)
         {
@@ -187,6 +203,23 @@ public partial class SimulationViewer
             stateWidth = Math.Max(stateWidth, busyWidth);
         }
 
+        var style = ImGui.GetStyle();
+        float tickWidth = ImGui.CalcTextSize("000000000").X;
+        if (_frame.TickCount >= 1_000_000_000)
+            tickWidth = ImGui.CalcTextSize(_frame.TickCount.ToString(CultureInfo.InvariantCulture)).X;
+
+        float factorWidth = ImGui.CalcTextSize("000.00x").X;
+        if (_frame.RealtimeFactor >= 1000d)
+            factorWidth = ImGui.CalcTextSize(FormatRealtimeFactor(_frame.RealtimeFactor, out _) + "x").X;
+
+        float speedWidth = ImGui.CalcTextSize(Locale.GetString("toolbar-realtime")).X + style.ItemSpacing.X +
+                           factorWidth + style.ItemInnerSpacing.X + ImGui.CalcTextSize(Icons.TriangleAlert).X;
+        return (stateWidth, tickWidth, speedWidth);
+    }
+
+    private void RenderToolbarReadouts(bool hasProject, bool inspecting, (float State, float Tick, float Speed) widths)
+    {
+        string noValue = Locale.GetString("toolbar-no-value");
         ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("common-state-heading"));
         ImGui.SameLine();
         float stateX = ImGui.GetCursorPosX();
@@ -195,13 +228,13 @@ public partial class SimulationViewer
         else if (IsBusy)
             RenderToolbarBusyState();
         else if (inspecting)
-            ImGui.TextUnformatted(inspectingText);
+            ImGui.TextUnformatted(Locale.GetString("common-inspecting-history"));
         else if (IsPaused)
-            ImGui.TextUnformatted(pausedText);
+            ImGui.TextUnformatted(Locale.GetString("paused"));
         else
-            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Running, runningText);
+            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Running, Locale.GetString("running"));
 
-        ImGui.SameLine(stateX + stateWidth + ToolbarGroupSpacing);
+        ImGui.SameLine(stateX + widths.State + ToolbarGroupSpacing);
         ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("toolbar-tick"));
         ImGui.SameLine();
         float tickX = ImGui.GetCursorPosX();
@@ -210,26 +243,19 @@ public partial class SimulationViewer
         else
             ImGuiExtensions.TextDisabledUnformatted(noValue);
 
-        // Room for nine digits, which is about 12 days at 960 Hz.
-        ImGui.SameLine(tickX + ImGui.CalcTextSize("000000000").X);
+        ImGui.SameLine(tickX + widths.Tick);
 
         // The speed field only shows while running, but its space is always kept so the tools do not jump.
         float speedX = ImGui.GetCursorPosX();
-        float speedWidth = ImGui.CalcTextSize(Locale.GetString("toolbar-realtime")).X +
-                           ImGui.GetStyle().ItemSpacing.X +
-                           ImGui.CalcTextSize("000.00x").X +
-                           ImGui.GetStyle().ItemInnerSpacing.X +
-                           ImGui.CalcTextSize(Icons.TriangleAlert).X;
-
         if (_frame.RunState == WorkbenchRunState.Running)
         {
             RenderToolbarRealtimeFactor(noValue);
-            ImGui.SameLine(speedX + speedWidth);
+            ImGui.SameLine(speedX + widths.Speed);
             ImGui.Dummy(Vector2.Zero);
         }
         else
         {
-            ImGui.Dummy(new Vector2(speedWidth, 0f));
+            ImGui.Dummy(new Vector2(widths.Speed, 0f));
         }
     }
 
@@ -304,28 +330,15 @@ public partial class SimulationViewer
         draw.AddRect(min, max, ImGui.ColorConvertFloat4ToU32(ViewerTheme.StructuralLine));
     }
 
-    /// <summary>
-    ///     Draws the right-aligned group: the unseen-messages indicator, the Messages toggle, Reset layout, and
-    ///     Settings. The group falls in after the tools when the window is too narrow to right-align it.
-    /// </summary>
-    private void RenderToolbarRightGroup(float buttonSize)
+    private void RenderToolbarRightGroup(float buttonSize, float width, string? unseenText, bool unseenErrors, bool separate)
     {
-        var style = ImGui.GetStyle();
-        string? unseenLabel = GetUnseenMessagesLabel(out bool unseenErrors);
-        string unseenText = unseenLabel == null
-            ? string.Empty
-            : $"{(unseenErrors ? Icons.CircleX : Icons.TriangleAlert)} {unseenLabel}";
+        if (!separate)
+            ImGui.SameLine(0f, ToolbarGroupSpacing);
 
-        float groupWidth = buttonSize * ToolbarRightIconButtons + style.ItemSpacing.X * (ToolbarRightIconButtons - 1);
-        if (unseenLabel != null)
-            groupWidth += ImGui.CalcTextSize(unseenText).X + style.FramePadding.X * 2f + style.ItemSpacing.X;
-
-        ImGui.SameLine();
         float cursorX = ImGui.GetCursorPosX();
-        float rightX = cursorX + ImGui.GetContentRegionAvail().X - groupWidth;
-        ImGui.SetCursorPosX(Math.Max(cursorX + ToolbarGroupSpacing - style.ItemSpacing.X, rightX));
+        ImGui.SetCursorPosX(cursorX + MathF.Max(0f, ImGui.GetContentRegionAvail().X - width));
 
-        if (unseenLabel != null)
+        if (unseenText != null)
         {
             ImGui.PushStyleColor(ImGuiCol.Text, unseenErrors ? ViewerTheme.Error : ViewerTheme.Caution);
             bool clicked = ImGui.Button($"{unseenText}##toolbar-unseen-messages", new Vector2(0f, buttonSize));
@@ -354,11 +367,32 @@ public partial class SimulationViewer
         if (ToolbarIconButton(
                 Icons.LayoutDashboard,
                 "toolbar-reset-layout",
-                Locale.GetString("layout-reset-title"),
+                Locale.GetString("layout-reset-menu"),
                 buttonSize))
         {
             RequestLayoutReset();
         }
+    }
+
+    private float MeasureToolbarToolOptions(float buttonSize, float fieldWidth)
+    {
+        var style = ImGui.GetStyle();
+        float gap = style.ItemSpacing.X;
+        float innerGap = style.ItemInnerSpacing.X;
+        return _voxelEditTool switch
+        {
+            VoxelEditTool.PaintClassification => ImGui.CalcTextSize(Locale.GetString("toolbar-room-id-label")).X +
+                innerGap + fieldWidth + (_voxelClassificationDraft <= 0 ? innerGap + ImGui.CalcTextSize(FormatRoomId(_voxelClassificationDraft)).X : 0f) +
+                ToolbarGroupSpacing + buttonSize + innerGap + ImGui.CalcTextSize(Locale.GetString("push-gas-out")).X,
+            VoxelEditTool.PaintGas => (Gases.Count == 0 ? ImGui.CalcTextSize(Locale.GetString("no-gas-registered")).X : fieldWidth * 1.6f) +
+                2f * (fieldWidth + gap + innerGap) + ImGui.CalcTextSize("molK").X,
+            VoxelEditTool.PaintFaces => VoxelFacePicker.GetSwatchWidth() + gap +
+                ImGui.CalcTextSize(VoxelFacePicker.FormatSummary(_voxelBlockedFacesDraft, _blockedFacesEditMode)).X,
+            VoxelEditTool.PaintPermeability => 3.2f * fieldWidth + gap,
+            VoxelEditTool.Ignite => 2f * fieldWidth + gap + 2f * innerGap + ImGui.CalcTextSize("Km³").X +
+                ImGuiExtensions.QuestionTooltipWidth(),
+            _ => 0f
+        };
     }
 
     /// <summary>
@@ -371,14 +405,14 @@ public partial class SimulationViewer
     ///     The fields get the buttons' height, so the row keeps one baseline. The Selected voxels section in
     ///     Properties applies the same values.
     /// </remarks>
-    private void RenderToolbarToolOptions(float buttonSize)
+    private void RenderToolbarToolOptions(float buttonSize, float fieldWidth, bool separate)
     {
         if (_voxelEditTool is VoxelEditTool.Select or VoxelEditTool.EraseGas)
             return;
 
         var style = ImGui.GetStyle();
-        float fieldWidth = ImGui.CalcTextSize("000000.0").X + style.FramePadding.X * 2f;
-        ImGui.SameLine(0f, ToolbarGroupSpacing);
+        if (!separate)
+            ImGui.SameLine(0f, ToolbarGroupSpacing);
         ImGui.PushStyleVar(
             ImGuiStyleVar.FramePadding,
             new Vector2(style.FramePadding.X, (buttonSize - ImGui.GetFontSize()) * 0.5f));

@@ -15,7 +15,6 @@ portal = Portal
 start-portal-here = Start Portal Here
 create-portal-to-here = Create Portal to Here
 portal-first-endpoint = From: { $cell }
-portal-first-endpoint-instruction = No portal started.
 enable-transport-mode-in-topology = Turn on Gas transport or Thermal conduction in Topology first.
 inject = Inject
 no-gases-registered = No gases

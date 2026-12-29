@@ -78,11 +78,16 @@ public partial class SimulationViewer
         ImGui.PopStyleVar(3);
 
         uint dockspaceId = ImGui.GetID(DockspaceIdName);
+        var dockspaceSize = ImGui.GetContentRegionAvail();
         if (_layoutResetPending || !DockBuilderNative.NodeExists(dockspaceId))
         {
-            BuildDefaultLayout(dockspaceId, viewport.WorkSize);
+            BuildDefaultLayout(dockspaceId, dockspaceSize);
             _layoutResetPending = false;
             _newPanesPlaced = true;
+        }
+        else
+        {
+            DockBuilderNative.ResizeSplitReferences(dockspaceId, dockspaceSize);
         }
 
         if (!_newPanesPlaced && DockBuilderNative.GetCentralNodeId(dockspaceId) is var central and not 0)
@@ -354,13 +359,6 @@ public partial class SimulationViewer
 
         DrawEmptyWorkspaceBranding();
 
-        ImGui.Spacing();
-        ImGui.Spacing();
-        ImGuiExtensions.TextCentered(Locale.GetString("viewer-description-line-one"));
-        ImGuiExtensions.TextCentered(Locale.GetString("viewer-description-line-two"));
-        ImGui.Spacing();
-        ImGui.Spacing();
-        ImGuiExtensions.TextCentered(Locale.GetString("no-simulation-loaded"), ImGui.TextDisabled);
         ImGui.Spacing();
 
         string newLabel = $"{Icons.FilePlus} {Locale.GetString("common-new-simulation")}";

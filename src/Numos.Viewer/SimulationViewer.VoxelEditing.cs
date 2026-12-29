@@ -742,14 +742,14 @@ public partial class SimulationViewer
 
         ImGui.EndDisabled();
 
-        ImGui.Separator();
         if (_document.Topology.PortalFirst.HasValue)
+        {
+            ImGui.Separator();
             ImGuiExtensions.TextDisabledUnformatted(
                 Locale.GetString(
                     "portal-first-endpoint",
                     ("cell", FormatCell(_document.Topology.PortalFirst.Value).Replace('\n', ' '))));
-        else
-            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("portal-first-endpoint-instruction"));
+        }
 
         if (GetTopologyFlags() == ExplicitLinkFlags.None)
             ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("enable-transport-mode-in-topology"));

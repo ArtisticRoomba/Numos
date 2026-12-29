@@ -100,6 +100,12 @@ internal static class VoxelFacePicker
         return Locale.GetString("blocked-faces-summary", ("mode", modeKey), ("faces", list));
     }
 
+    public static float GetSwatchWidth()
+    {
+        float scale = Scale();
+        return SmallNetSize(MathF.Round(4f * scale), SmallGap(scale)).X + 2f * MathF.Round(4f * scale);
+    }
+
     /// <summary>
     ///     Draws a swatch button with a miniature of the net, then the summary text. The swatch opens a popup with the
     ///     mode buttons, the net and the All, None and Invert buttons.
@@ -126,7 +132,7 @@ internal static class VoxelFacePicker
         float cell = MathF.Round(4f * scale);
         float gap = SmallGap(scale);
         var mini = SmallNetSize(cell, gap);
-        var size = new Vector2(mini.X + 2f * MathF.Round(4f * scale), ImGui.GetFrameHeight());
+        var size = new Vector2(GetSwatchWidth(), ImGui.GetFrameHeight());
 
         if (open)
             ImGui.PushStyleColor(ImGuiCol.Button, ImGui.GetColorU32(ImGuiCol.ButtonActive));

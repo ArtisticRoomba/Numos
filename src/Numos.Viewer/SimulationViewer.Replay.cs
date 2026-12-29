@@ -231,15 +231,18 @@ public partial class SimulationViewer
             ImGui.EndCombo();
         }
 
-        ImGui.SameLine();
-        if (ImGui.Button(Locale.GetString("timeline-branch-from-tick"), new Vector2(132f, 0f)))
+        var style = ImGui.GetStyle();
+        string branchLabel = Locale.GetString("timeline-branch-from-tick");
+        SameLineOrWrap(branchLabel, style);
+        if (ImGui.Button(branchLabel))
             CreateTimelineBranch();
 
         ImGuiExtensions.QuestionTooltip(Locale.GetString("timeline-branch-from-tick-tooltip"));
 
-        ImGui.SameLine();
+        string continueLabel = Locale.GetString("timeline-continue-branch");
+        SameLineOrWrap(continueLabel, style);
         ImGui.BeginDisabled(!timeline.CanContinueSelectedBranch);
-        if (ImGui.Button(Locale.GetString("timeline-continue-branch"), new Vector2(130f, 0f)))
+        if (ImGui.Button(continueLabel))
             ContinueTimelineBranch();
 
         ImGui.EndDisabled();
@@ -266,13 +269,15 @@ public partial class SimulationViewer
         bool atHead = timeline.Position == timeline.Head;
         bool isLive = !timeline.IsInspecting;
         bool busy = IsBusy;
+        var style = ImGui.GetStyle();
 
         ImGui.BeginDisabled(atStart || busy);
-        if (ImGui.Button(Locale.GetString("timeline-start-button"), new Vector2(76f, 0f)))
+        if (ImGui.Button(Locale.GetString("timeline-start-button")))
             SeekTimelineTick(timeline.Start.Tick);
 
-        ImGui.SameLine();
-        if (ImGui.Button(Locale.GetString("timeline-back-button"), new Vector2(76f, 0f)))
+        string backLabel = Locale.GetString("timeline-back-button");
+        SameLineOrWrap(backLabel, style);
+        if (ImGui.Button(backLabel))
         {
             ulong back = (ulong)GetTimelineStepTicks();
             SeekTimelineTick(timeline.Position.Tick - Math.Min(back, timeline.Position.Tick - timeline.Start.Tick));
@@ -280,10 +285,11 @@ public partial class SimulationViewer
 
         ImGui.EndDisabled();
 
-        ImGui.SameLine();
         // A busy host shows Pause, so a long step can be stopped from here.
         bool paused = _frame.RunState == WorkbenchRunState.Paused;
-        if (ImGui.Button(paused ? Locale.GetString("timeline-play-button") : Locale.GetString("common-pause"), new Vector2(76f, 0f)))
+        string playLabel = Locale.GetString(paused ? "timeline-play-button" : "common-pause");
+        SameLineOrWrap(playLabel, style);
+        if (ImGui.Button(playLabel))
         {
             if (paused)
                 RunHost();
@@ -291,29 +297,29 @@ public partial class SimulationViewer
                 PauseHost();
         }
 
-        ImGui.SameLine();
-
         // Forward is disabled only while live playback is running. A paused live branch, or any inspected position
         // (including the head, where the step does nothing), can still be single-stepped.
         ImGui.BeginDisabled(isLive && !IsPaused || busy);
-        if (ImGui.Button(Locale.GetString("timeline-forward-button"), new Vector2(76f, 0f)))
+        string forwardLabel = Locale.GetString("timeline-forward-button");
+        SameLineOrWrap(forwardLabel, style);
+        if (ImGui.Button(forwardLabel))
             StepTimelineForward(GetTimelineStepTicks());
 
         ImGui.EndDisabled();
 
-        ImGui.SameLine();
+        string headLabel = Locale.GetString("timeline-return-to-head-button");
+        SameLineOrWrap(headLabel, style);
+        ImGui.BeginDisabled(isLive || atHead || busy);
+        if (ImGui.Button(headLabel))
+            ReturnTimelineToHead();
+
+        ImGui.EndDisabled();
+
         ImGui.SetNextItemWidth(110f);
         ImGui.InputInt(Locale.GetString("timeline-step-milliseconds") + "##timeline-step", ref _timelineStepMilliseconds, 10, 100);
         _timelineStepMilliseconds = Math.Max(1, _timelineStepMilliseconds);
         ImGuiExtensions.QuestionTooltip(
             Locale.GetString("timeline-step-description", ("ticks", QuantityFormat.Ticks(GetTimelineStepTicks()))));
-
-        ImGui.SameLine();
-        ImGui.BeginDisabled(isLive || atHead || busy);
-        if (ImGui.Button(Locale.GetString("timeline-return-to-head-button"), new Vector2(120f, 0f)))
-            ReturnTimelineToHead();
-
-        ImGui.EndDisabled();
     }
 
     private void DrawReplayStatus(WorkbenchTimelineFrame timeline)
@@ -383,7 +389,6 @@ public partial class SimulationViewer
                 ImGui.EndTable();
             }
 
-            ImGuiExtensions.TextWrappedUnformatted(selected.Operation.ToString());
             if (selected.Operation is AtmosWorldSimulationOperation { Operation: SetVoxelMixtureOperation mixture })
                 DrawRecordedMixture(mixture.Gases);
 
@@ -395,6 +400,9 @@ public partial class SimulationViewer
 
             if (selected.Operation is SetAtmosWorldSolverLayoutOperation layout)
                 DrawRecordedSolverLayout(layout.Stages);
+
+            if (ImGui.CollapsingHeader(Locale.GetString("timeline-recorded-data")))
+                ImGuiExtensions.TextWrappedUnformatted(selected.Operation.ToString());
 
             if (ImGui.Button(Locale.GetString("timeline-inspect-after-operation")))
                 SeekTimelinePosition(selected.Position);
@@ -438,12 +446,17 @@ public partial class SimulationViewer
             var operation = _operationIndex.GetOperation(group, index);
             ImGuiExtensions.TextDisabledUnformatted($"{index + 1}");
             ImGui.SameLine(operationColumn);
+            string name = DescribeOperation(operation);
+            string visible = ImGuiExtensions.Ellipsize(name, ImGui.GetContentRegionAvail().X);
             if (ImGui.Selectable(
-                    $"{DescribeOperation(operation)}##operation-{operation.Sequence}",
+                    $"{visible}##operation-{operation.Sequence}",
                     _document.TimelineOperation is { } current && current.Sequence == operation.Sequence))
             {
                 _document.TimelineOperation = operation;
             }
+
+            if (visible != name)
+                ImGuiExtensions.ItemTooltip(name);
         }
 
         ImGui.SetCursorPosY(firstRowY + count * rowHeight);
@@ -488,11 +501,6 @@ public partial class SimulationViewer
         }
     }
 
-    /// <summary>
-    ///     Names an operation for the list. Most operations show their opcode. A layout change shows its size.
-    ///     A mixture content, volume, creation, or release operation shows the mixture number as the tree does.
-    ///     A mixture field write shows the field key.
-    /// </summary>
     private static string DescribeOperation(AtmosWorldRecordedOperation operation)
     {
         return operation.Operation switch
@@ -517,7 +525,15 @@ public partial class SimulationViewer
                 ("temperature", QuantityFormat.Temperature(set.Temperature))),
             AtmosWorldSimulationOperation { Simulation.IsGasMixturePool: true, Operation: WriteChunkFieldOperation write } =>
                 Locale.GetString("timeline-write-mixture-field", ("field", write.Key)),
-            _ => operation.Code.ToString()
+            AtmosWorldSimulationOperation { Operation: CreateChunkOperation create } =>
+                Locale.GetString("timeline-create-chunk", ("position", FormatChunkPosition(create.Position))),
+            AtmosWorldSimulationOperation { Operation: RemoveChunkOperation remove } =>
+                Locale.GetString("timeline-remove-chunk", ("position", FormatChunkPosition(remove.Position))),
+            AtmosWorldSimulationOperation { Operation: SetChunkClassificationOperation set } =>
+                Locale.GetString("timeline-classify-chunk", ("position", FormatChunkPosition(set.Position)),
+                    ("classification", FormatRoomId(set.Classification))),
+            AtmosWorldSimulationOperation nested => ConfigLabels.Humanize(nested.Operation.Code.ToString()),
+            _ => ConfigLabels.Humanize(operation.Code.ToString())
         };
     }
 

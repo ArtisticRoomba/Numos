@@ -105,7 +105,8 @@ public partial class SimulationViewer
         }
 
         ImGui.TextUnformatted($"{info.Icon} {node?.Label ?? kind}");
-        if (node != null && node.Mixture == null && !string.Equals(node.Label, kind, StringComparison.OrdinalIgnoreCase))
+        if (node != null && node.Mixture == null && !string.Equals(node.Label, kind, StringComparison.OrdinalIgnoreCase) &&
+            !node.Label.StartsWith(kind + " ", StringComparison.OrdinalIgnoreCase) && FitsOnLine(ImGui.CalcTextSize(kind).X))
         {
             ImGui.SameLine();
             TextMuted(kind);

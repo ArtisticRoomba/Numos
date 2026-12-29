@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text;
 using ImGuiNET;
 
 namespace Numos.Viewer.Ui;
@@ -12,6 +13,8 @@ internal static class ImGuiExtensions
     private const string ShortcutGap = "        ";
 
     private const float StateIconGap = 4f;
+    private const string HelpGlyph = "(?)";
+    private const float HelpPadding = 4f;
 
     /// <summary>
     ///     Flags for compact readout tables: columns fit their content and rows are separated by light rules.
@@ -63,6 +66,11 @@ internal static class ImGuiExtensions
     {
         ImGui.SetNextWindowPos(firstUsePosition, ImGuiCond.FirstUseEver);
         ImGui.SetNextWindowSize(firstUseSize, ImGuiCond.FirstUseEver);
+        return BeginWindow(title, ref isOpen, flags);
+    }
+
+    public static WindowScope BeginWindow(string title, ref bool isOpen, ImGuiWindowFlags flags = ImGuiWindowFlags.None)
+    {
         bool isVisible = ImGui.Begin(title, ref isOpen, flags);
         if (isVisible)
             ImGui.PushTextWrapPos(0f);
@@ -140,6 +148,77 @@ internal static class ImGuiExtensions
         ImGui.PopTextWrapPos();
     }
 
+    public static string Ellipsize(string text, float width)
+    {
+        if (ImGui.CalcTextSize(text).X <= width)
+            return text;
+
+        const string ellipsis = "...";
+        float prefixWidth = width - ImGui.CalcTextSize(ellipsis).X;
+        if (prefixWidth < 0f)
+            return string.Empty;
+
+        return text[..GetFittingPrefixLength(text, prefixWidth)].TrimEnd() + ellipsis;
+    }
+
+    public static bool WrappedCheckbox(string label, string id, ref bool value)
+    {
+        float width = ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemInnerSpacing.X;
+        StringBuilder? wrapped = null;
+        string remaining = label;
+        while (remaining.Length > 0 && ImGui.CalcTextSize(remaining).X > width)
+        {
+            int fit = GetFittingPrefixLength(remaining, width);
+            int space = remaining.LastIndexOf(' ', Math.Min(fit, remaining.Length - 1));
+            int lineEnd = space > 0 ? space : fit;
+            if (lineEnd == 0)
+                lineEnd = remaining.Length >= 2 && char.IsSurrogatePair(remaining, 0) ? 2 : 1;
+
+            wrapped ??= new StringBuilder(label.Length + 4);
+            wrapped.Append(remaining.AsSpan(0, lineEnd)).Append('\n');
+            remaining = remaining[lineEnd..].TrimStart();
+        }
+
+        string visible = wrapped?.Append(remaining).ToString() ?? remaining;
+        return ImGui.Checkbox($"{visible}###{id}", ref value);
+    }
+
+    private static int GetFittingPrefixLength(string text, float width)
+    {
+        int first = 0;
+        int last = text.Length;
+        while (first < last)
+        {
+            int middle = first + (last - first + 1) / 2;
+            if (ImGui.CalcTextSize(text[..middle]).X <= width)
+                first = middle;
+            else
+                last = middle - 1;
+        }
+
+        if (first > 0 && first < text.Length && char.IsHighSurrogate(text[first - 1]))
+            first--;
+
+        return first;
+    }
+
+    public static bool SelectableText(string text, bool selected = false, bool muted = false)
+    {
+        var start = ImGui.GetCursorPos();
+        float width = MathF.Max(1f, ImGui.GetContentRegionAvail().X);
+        float height = ImGui.CalcTextSize(text, false, width).Y;
+        bool pressed = ImGui.Selectable("##text", selected, ImGuiSelectableFlags.None, new Vector2(width, height));
+        ImGui.SetCursorPos(start);
+        ImGui.PushTextWrapPos(start.X + width);
+        if (muted)
+            TextDisabledUnformatted(text);
+        else
+            ImGui.TextUnformatted(text);
+
+        ImGui.PopTextWrapPos();
+        return pressed;
+    }
+
     /// <summary>
     ///     Shows a tooltip, and does not use the text as a printf format. A later call in the same frame replaces
     ///     the tooltip.
@@ -156,9 +235,33 @@ internal static class ImGuiExtensions
         ImGui.TextUnformatted(value);
     }
 
+    public static string PlaceFieldLabel(string label, float preferredWidth, bool withHelp = false)
+    {
+        float available = ImGui.GetContentRegionAvail().X - (withHelp ? QuestionTooltipWidth() : 0f);
+        float labelWidth = ImGui.CalcTextSize(label, true).X + ImGui.GetStyle().ItemInnerSpacing.X;
+
+        // Keep the field ID when the label moves to its own line during a resize.
+        int idStart = label.IndexOf("###", StringComparison.Ordinal);
+        string id = idStart < 0 ? label : label[(idStart + 3)..];
+        if (preferredWidth + labelWidth <= available)
+        {
+            ImGui.SetNextItemWidth(preferredWidth);
+            return idStart < 0 ? $"{label}###{id}" : label;
+        }
+
+        int labelEnd = label.IndexOf("##", StringComparison.Ordinal);
+        TextWrappedUnformatted(labelEnd < 0 ? label : label[..labelEnd]);
+        ImGui.SetNextItemWidth(Math.Clamp(available, 1f, preferredWidth));
+        return $"###{id}";
+    }
+
+    public static float QuestionTooltipWidth()
+    {
+        return ImGui.GetStyle().ItemSpacing.X + ImGui.CalcTextSize(HelpGlyph).X + HelpPadding * 2f;
+    }
+
     /// <summary>
-    ///     Draws a <c>(?)</c> help affordance on the current line that shows <paramref name="tooltip" /> on hover or
-    ///     when keyboard navigation lands on it.
+    ///     Shows <paramref name="tooltip" /> on hover or keyboard focus. The marker moves down when the line is full.
     /// </summary>
     /// <remarks>
     ///     The affordance is a real item so it gets a usable hit target and a place in the navigation order. Its ID is
@@ -166,16 +269,16 @@ internal static class ImGuiExtensions
     /// </remarks>
     public static void QuestionTooltip(string tooltip)
     {
-        const string glyph = "(?)";
-        const float horizontalPadding = 4f;
-
         float previousItemHeight = ImGui.GetItemRectSize().Y;
         float previousItemMinY = ImGui.GetItemRectMin().Y;
+        float right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
 
-        ImGui.SameLine();
+        if (ImGui.GetItemRectMax().X + QuestionTooltipWidth() <= right)
+            ImGui.SameLine();
+
         ImGui.PushID(tooltip);
 
-        var glyphSize = ImGui.CalcTextSize(glyph);
+        var glyphSize = ImGui.CalcTextSize(HelpGlyph);
         float frameHeight = ImGui.GetFrameHeight();
 
         float buttonHeight;
@@ -190,24 +293,24 @@ internal static class ImGuiExtensions
             buttonHeight = MathF.Max(glyphSize.Y, frameHeight);
         }
 
-        var buttonSize = new Vector2(glyphSize.X + horizontalPadding * 2f, buttonHeight);
+        var buttonSize = new Vector2(glyphSize.X + HelpPadding * 2f, buttonHeight);
 
         var cursor = ImGui.GetCursorScreenPos();
         float centeredY = previousItemMinY + (previousItemHeight - buttonSize.Y) * 0.5f;
         var origin = cursor with { Y = MathF.Max(cursor.Y, centeredY) };
         ImGui.SetCursorScreenPos(origin);
-        ImGui.InvisibleButton("##question-tooltip", buttonSize);
+        ImGui.InvisibleButton("##question-tooltip", buttonSize, ImGuiButtonFlags.EnableNav);
 
         ImGui.GetWindowDrawList().AddText(
             origin + (buttonSize - glyphSize) * 0.5f,
             ImGui.ColorConvertFloat4ToU32(ViewerTheme.SecondaryText),
-            glyph);
+            HelpGlyph);
 
         // IsItemFocused stays true after a mouse click, so only treat focus as a request while the nav cursor is
         // actually showing.
         bool keyboardFocused = ImGui.IsItemFocused() && ImGui.GetIO().NavVisible;
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip) || keyboardFocused)
-            TooltipUnformatted(tooltip);
+            WrappedTooltip(tooltip);
 
         ImGui.PopID();
     }

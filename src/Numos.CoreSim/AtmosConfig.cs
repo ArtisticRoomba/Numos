@@ -115,7 +115,6 @@ public partial class AtmosConfig
     /// </remarks>
     [Quantity("volume")]
     [NumosSerialize]
-    [Description("Volume of one voxel.")]
     [Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public CubicMetre VoxelVolume { get; set; } = AtmosConfigDefaults.VoxelVolume;
 

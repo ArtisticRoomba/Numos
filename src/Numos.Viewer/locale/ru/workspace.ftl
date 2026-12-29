@@ -1,5 +1,3 @@
-no-simulation-loaded = Симуляция сейчас не загружена.
-
 simulation-viewer-title = Numos Simulation Viewer
 
 slice-viewport-title = Срез симуляции 2D
@@ -8,9 +6,6 @@ viewport-3d-title-active = { $name } 3D (Активная)
 start-page-title = Начало
 pane-no-project = Проект не открыт.
 pane-no-simulation = Нет активной симуляции.
-toolbar-new-tooltip = Новая симуляция
-toolbar-open-tooltip = Открыть файл повтора
-toolbar-save-tooltip = Сохранить повтор в файл
 toolbar-tick = ТИК
 toolbar-no-value = -
 toolbar-messages-tooltip = Показать или скрыть Сообщения / Логи

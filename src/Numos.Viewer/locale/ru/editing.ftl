@@ -17,7 +17,6 @@ portal = Портал
 start-portal-here = Начать Портал здесь
 create-portal-to-here = Создать Портал сюда
 portal-first-endpoint = От: { $cell }
-portal-first-endpoint-instruction = Начать портал от его первого края.
 enable-transport-mode-in-topology = Включите режим передачи в свойствах топологии.
 inject = Впрыснуть
 no-gases-registered = Нет зарегистрированных газов
