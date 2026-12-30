@@ -18,7 +18,7 @@ internal static class Icons
     /// <summary>
     ///     Last codepoint of the icon block.
     /// </summary>
-    public const ushort Last = 0xE02C;
+    public const ushort Last = 0xE02F;
 
     /// <summary>
     ///     Number of icons on the sheet.
@@ -85,6 +85,9 @@ internal static class Icons
     public const string LogOut = "\uE02A";
     public const string BlockedFace = "\uE02B";
     public const string Grille = "\uE02C";
+    public const string StepBack = "\uE02D";
+    public const string SkipBack = "\uE02E";
+    public const string SkipForward = "\uE02F";
 
     /// <summary>
     ///     Offset of the icon rectangle from the glyph origin. The icon has a 1 px left bearing. Its top row sits on

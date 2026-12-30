@@ -291,6 +291,7 @@ internal sealed class ProjectDocument : IDisposable
     ///     The recorded operation the Timeline panel shows details for.
     /// </summary>
     public AtmosWorldRecordedOperation? TimelineOperation;
+    public bool TimelineInspectorOpen;
     public string? TopologyFeedback;
     public bool TopologyFeedbackIsError;
     public ExplicitLinkSetHandle? TopologyPendingRemoval;

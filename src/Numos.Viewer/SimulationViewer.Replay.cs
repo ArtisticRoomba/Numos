@@ -18,17 +18,15 @@ public partial class SimulationViewer
         ImGuiTableFlags.SizingFixedFit |
         ImGuiTableFlags.NoSavedSettings;
 
-    /// <summary>
-    ///     Track legend entries in display order. Lower <c>Priority</c> values are kept first when the header is narrow.
-    /// </summary>
-    private readonly static (TimelineLegendMarker Marker, string Label, int Priority)[] TimelineLegendEntries =
+    private readonly static (TimelineLegendMarker Marker, string LabelKey)[] TimelineLegendEntries =
     [
-        (TimelineLegendMarker.Checkpoint, "Checkpoint", 1),
-        (TimelineLegendMarker.Operation, "Operation", 2),
-        (TimelineLegendMarker.Restorable, "Restorable", 4),
-        (TimelineLegendMarker.Playhead, "Selected tick", 3),
-        (TimelineLegendMarker.Divergence, "Divergent", 0)
+        (TimelineLegendMarker.Checkpoint, "replay-legend-checkpoint"),
+        (TimelineLegendMarker.Operation, "replay-legend-operation"),
+        (TimelineLegendMarker.Restorable, "replay-legend-restorable"),
+        (TimelineLegendMarker.Playhead, "replay-legend-selected"),
+        (TimelineLegendMarker.Divergence, "replay-legend-divergent")
     ];
+
     /// <summary>
     ///     How long the viewer keeps drawing after a scrub seek. A longer seek shows up as busy before then, and the
     ///     busy state keeps the viewer drawing.
@@ -37,7 +35,7 @@ public partial class SimulationViewer
 
     private readonly TimelineOperationIndex _operationIndex = new();
 
-    private bool _keepTimelinePlayheadCentered;
+    private bool _keepTimelinePlayheadCentered = true;
     private bool _showBranchHistory;
     private bool _showTimelinePanel = true;
     private bool _simulateWhileScrubbing = true;
@@ -49,9 +47,6 @@ public partial class SimulationViewer
     {
         if (!_showTimelinePanel)
             return;
-
-        if (_frame.Timeline != null)
-            UpdateTimelineWindow();
 
         var viewport = ImGui.GetMainViewport();
         PrepareTimelineTabSelection();
@@ -65,86 +60,65 @@ public partial class SimulationViewer
         if (!window.IsVisible || DrawPanePlaceholder() || _frame.Timeline is not { } timeline)
             return;
 
-        DrawTimelinePositionReadout(timeline, GetSelectedBranch());
-        ImGui.SeparatorText(Locale.GetString("timeline-branches"));
-        DrawTimelineBranchControls(timeline);
+        _timelineVisibleSeconds = Math.Clamp(_timelineVisibleSeconds,
+            TimelineTiming.MinimumVisibleSeconds(GetTickRate()), MaximumTimelineSeconds(timeline));
+        UpdateTimelineWindow();
+        if (_operationIndex.Update(timeline.Operations) && _document.TimelineOperation is { } operation &&
+            _operationIndex.GetOrder(operation) == 0)
+            _document.TimelineOperation = null;
 
-        ImGui.SeparatorText(Locale.GetString("timeline-transport"));
-        DrawTimelineTransport(timeline);
-        ImGuiExtensions.Feedback(_document.TimelineError, true);
+        // Recentring after each seek would move the tick under a stationary pointer during a drag.
+        if (_keepTimelinePlayheadCentered && _document.PendingScrubTick == null)
+            CenterTimelinePlayhead(timeline);
+        else
+            _document.TimelineFirstTick = Math.Clamp(_document.TimelineFirstTick,
+                checked((long)timeline.Start.Tick), checked((long)timeline.MaximumHeadTick));
 
-        ImGui.SeparatorText(Locale.GetString("common-range"));
-        long selectedTick = checked((long)timeline.Position.Tick);
-        if (ImGui.BeginTable(
-                "TimelineRange##replay",
-                2,
-                ImGuiTableFlags.SizingStretchSame))
+        DrawTimelineError();
+        var available = ImGui.GetContentRegionAvail();
+        float font = ImGui.GetFontSize();
+        float inspectorWidth = Math.Clamp(available.X * 0.24f, 26f * font, 32f * font);
+        float trackWidth = available.X - inspectorWidth - ImGui.GetStyle().ItemSpacing.X;
+        bool inspectorOpen = _document.TimelineInspectorOpen;
+        bool beside = inspectorOpen && trackWidth >= 56f * font;
+        if (beside)
         {
-            ImGui.TableNextColumn();
-            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-selected-tick"));
-            ImGui.SetNextItemWidth(-1f);
-            ImGui.BeginDisabled(IsTimelineNavigationBlocked);
-            if (InputTick("##timeline-selected-tick", ref selectedTick, 1, 10))
-            {
-                SeekTimelineTick(
-                    (ulong)Math.Clamp(
-                        selectedTick,
-                        checked((long)timeline.Start.Tick),
-                        checked((long)timeline.Head.Tick)));
-            }
+            if (ImGui.BeginChild("##timeline-controls", new Vector2(trackWidth, 0f)))
+                DrawTimelineControls(timeline);
 
-            ImGui.EndDisabled();
+            ImGui.EndChild();
+            ImGui.SameLine();
+            if (ImGui.BeginChild("##timeline-inspector", Vector2.Zero, ImGuiChildFlags.Borders))
+                DrawTimelineOperations(timeline);
 
-            ImGui.TableNextColumn();
-            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-visible-window"));
-            ImGui.SetNextItemWidth(-1f);
-            float maximumSeconds = MathF.Max(
-                TimelineTiming.DefaultVisibleSeconds,
-                (float)GetTimelineTime(timeline.MaximumHeadTick));
-
-            _timelineVisibleSeconds = Math.Clamp(_timelineVisibleSeconds, 0.01f, maximumSeconds);
-            ImGui.SliderFloat(
-                "##timeline-visible-seconds",
-                ref _timelineVisibleSeconds,
-                0.01f,
-                maximumSeconds,
-                "%.2f s",
-                ImGuiSliderFlags.Logarithmic);
-
-            ImGui.EndTable();
+            ImGui.EndChild();
+        }
+        else
+        {
+            DrawTimelineControls(timeline);
+            if (inspectorOpen)
+                DrawTimelineOperations(timeline);
         }
 
-        ImGui.Checkbox(Locale.GetString("timeline-keep-playhead-centered"), ref _keepTimelinePlayheadCentered);
+        if (inspectorOpen != _document.TimelineInspectorOpen)
+            RequestNextFrame();
+    }
 
-        if (_keepTimelinePlayheadCentered)
-            CenterTimelinePlayhead(timeline);
+    private float MaximumTimelineSeconds(WorkbenchTimelineFrame timeline)
+    {
+        return MathF.Max(TimelineTiming.DefaultVisibleSeconds, (float)GetTimelineTime(timeline.MaximumHeadTick));
+    }
 
-        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-first-visible-tick"));
-        ImGui.SetNextItemWidth(-1f);
-        ImGui.BeginDisabled(_keepTimelinePlayheadCentered);
-        SliderTick(
-            "##timeline-first-visible-tick",
-            ref _document.TimelineFirstTick,
-            checked((long)timeline.Start.Tick),
-            Math.Max(checked((long)timeline.Start.Tick), checked((long)timeline.MaximumHeadTick)));
-
-        ImGui.EndDisabled();
-
-        if (ImGui.Checkbox(Locale.GetString("timeline-simulate-while-scrubbing"), ref _simulateWhileScrubbing))
-            _document.PendingScrubTick = null;
-
-        ImGui.SameLine();
-        ImGui.Checkbox(Locale.GetString("timeline-show-branch-history"), ref _showBranchHistory);
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("timeline-show-branch-history-tooltip"));
-
-        _operationIndex.Update(timeline.Operations);
-
+    private void DrawTimelineControls(WorkbenchTimelineFrame timeline)
+    {
+        DrawTimelineNavigation(timeline);
+        DrawTimelineOverview(timeline);
         if (_showBranchHistory)
             DrawBranchHistoryTrack(timeline);
         else
             DrawTimelineTrack(timeline);
 
-        if (_document.PendingScrubTick.HasValue && ImGui.IsMouseReleased(ImGuiMouseButton.Left))
+        if (_document.PendingScrubTick.HasValue && !ImGui.IsMouseDown(ImGuiMouseButton.Left))
         {
             if (!_simulateWhileScrubbing)
                 SeekTimelineTick((ulong)_document.PendingScrubTick.Value);
@@ -152,56 +126,88 @@ public partial class SimulationViewer
             _document.PendingScrubTick = null;
         }
 
-        DrawReplayStatus(timeline);
-        DrawTimelineOperations(timeline);
+        DrawTimelineOptions(timeline);
+        DrawReplayDetails(timeline);
     }
 
-    private static void DrawTimelinePositionReadout(
-        WorkbenchTimelineFrame timeline,
-        ReplayBranchInfo? selectedBranch)
+    // Reserve the same digit width for the tick field, the head label and the end of the overview.
+    private static (float Input, float Label) TimelineTickWidths(string label, long tick)
     {
-        if (selectedBranch is not { } branch)
-            return;
-
-        if (!ImGui.BeginTable(
-                "TimelinePositions##replay",
-                5,
-                ImGuiTableFlags.Borders | ImGuiTableFlags.SizingStretchSame))
-        {
-            return;
-        }
-
-        ImGui.TableNextColumn();
-        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-branch"));
-        ImGui.TextUnformatted(branch.Name);
-        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-fork-tick", ("tick", branch.Fork.Tick)));
-        ImGui.TableNextColumn();
-        DrawTimelinePositionField(Locale.GetString("timeline-start"), timeline.Start);
-        ImGui.TableNextColumn();
-        DrawTimelinePositionField(Locale.GetString("timeline-head"), timeline.Head);
-        ImGui.TableNextColumn();
-        DrawTimelinePositionField(Locale.GetString("timeline-selected"), timeline.Position);
-        ImGui.TableNextColumn();
-        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-mode"));
-        if (timeline.IsInspecting)
-        {
-            ImGui.TextUnformatted(Locale.GetString("common-inspecting-history"));
-            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-read-only"));
-        }
-        else
-        {
-            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Running, Locale.GetString("timeline-live-recording"));
-        }
-
-        ImGui.EndTable();
+        float measured = ButtonWidth(tick.ToString(CultureInfo.InvariantCulture));
+        float input = Math.Max(6f * ImGui.GetFontSize(), measured);
+        return (input, ImGui.CalcTextSize(label).X + input - measured);
     }
 
-    private void DrawTimelineBranchControls(WorkbenchTimelineFrame timeline)
+    private void DrawTimelineNavigation(WorkbenchTimelineFrame timeline)
     {
+        var style = ImGui.GetStyle();
+        float width = ImGui.GetContentRegionAvail().X;
+        float gap = style.ItemSpacing.X;
+        float frame = ImGui.GetFrameHeight();
+        string tick = Locale.GetString("timeline-selected-tick");
+        string head = Locale.GetString("timeline-head-tick", ("tick", timeline.Head.Tick));
+        string branch = $"{Icons.GitBranch} {Locale.GetString("properties-branch")}";
+        string readOnly = $"{Icons.Lock} {Locale.GetString("timeline-read-only")}";
+        string live = Locale.GetString("timeline-live-recording");
+        string mode = timeline.IsInspecting ? readOnly : live;
+        float modeWidth = Math.Max(ImGui.CalcTextSize(readOnly).X, ImGui.CalcTextSize(live).X);
+        var (tickWidth, headWidth) = TimelineTickWidths(head, checked((long)timeline.Head.Tick));
+        float branchWidth = 7f * ImGui.GetFontSize();
+        float branchGroup = ImGui.CalcTextSize(branch).X + branchWidth + modeWidth + gap * 2f;
+        float positionGroup = ImGui.CalcTextSize(tick).X + tickWidth + headWidth + gap * 2f;
+        float playWidth = Math.Max(ButtonWidth($"{Icons.Play} {Locale.GetString("timeline-play-button")}"),
+            ButtonWidth($"{Icons.Pause} {Locale.GetString("common-pause")}"));
+        float transport = frame * 4f + playWidth + gap * 4f;
+        bool stacked = width < transport + gap * 2f + positionGroup + branchGroup;
+
+        if (stacked)
+            DrawBranchSelector(timeline, branch, branchWidth, mode);
+
+        float space = width;
+        if (!stacked)
+            space -= branchGroup + gap;
+        if (space >= transport + gap + positionGroup)
+            space -= positionGroup + gap;
+
+        DrawTimelineTransport(timeline, space, playWidth);
+        if (FitsOnLine(positionGroup))
+            ImGui.SameLine();
+
+        ImGui.AlignTextToFramePadding();
+        ImGuiExtensions.TextDisabledUnformatted(tick);
+        if (FitsOnLine(tickWidth))
+            ImGui.SameLine();
+
+        long selectedTick = checked((long)timeline.Position.Tick);
+        ImGui.SetNextItemWidth(tickWidth);
+        ImGui.BeginDisabled(IsTimelineNavigationBlocked);
+        if (InputTick("##timeline-selected-tick", ref selectedTick))
+            SeekTimelineTick((ulong)Math.Clamp(
+                selectedTick, checked((long)timeline.Start.Tick), checked((long)timeline.Head.Tick)));
+
+        ImGui.EndDisabled();
+        if (FitsOnLine(headWidth))
+            ImGui.SameLine();
+
+        ImGuiExtensions.TextDisabledUnformatted(head);
+        if (!stacked)
+        {
+            ImGui.SameLine(ImGui.GetCursorPosX() + width - branchGroup);
+            DrawBranchSelector(timeline, branch, branchWidth, mode);
+        }
+    }
+
+    private void DrawBranchSelector(WorkbenchTimelineFrame timeline, string label, float width, string mode)
+    {
+        ImGui.AlignTextToFramePadding();
+        ImGuiExtensions.TextDisabledUnformatted(label);
+        if (FitsOnLine(width))
+            ImGui.SameLine();
+
         string selectedName = GetSelectedBranch()?.Name ?? string.Empty;
         ImGui.BeginDisabled(IsTimelineNavigationBlocked);
-        ImGui.SetNextItemWidth(190f);
-        if (ImGui.BeginCombo(Locale.GetString("timeline-selected-branch"), selectedName))
+        ImGui.SetNextItemWidth(width);
+        if (ImGui.BeginCombo("##timeline-branch", selectedName))
         {
             IReadOnlyList<ReplayBranchInfo> branchList = timeline.Branches;
             float nameWidth = 0f;
@@ -234,28 +240,14 @@ public partial class SimulationViewer
             ImGui.EndCombo();
         }
 
-        var style = ImGui.GetStyle();
-        string branchLabel = Locale.GetString("timeline-branch-from-tick");
-        SameLineOrWrap(branchLabel, style);
-        if (ImGui.Button(branchLabel))
-            CreateTimelineBranch();
-
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("timeline-branch-from-tick-tooltip"));
-
-        string continueLabel = Locale.GetString("timeline-continue-branch");
-        SameLineOrWrap(continueLabel, style);
-        ImGui.BeginDisabled(!timeline.CanContinueSelectedBranch);
-        if (ImGui.Button(continueLabel))
-            ContinueTimelineBranch();
-
         ImGui.EndDisabled();
-        ImGui.EndDisabled();
-        if (timeline.IsInspecting && !IsTimelineNavigationBlocked)
-        {
-            ImGuiExtensions.QuestionTooltip(Locale.GetString(timeline.CanContinueSelectedBranch
-                ? "timeline-continue-branch-effect"
-                : "timeline-continue-branch-needs-head"));
-        }
+        if (ImGui.CalcTextSize(selectedName).X > width - ImGui.GetFrameHeight() - ImGui.GetStyle().FramePadding.X * 2f)
+            ImGuiExtensions.ItemTooltip(selectedName);
+
+        if (FitsOnLine(ImGui.CalcTextSize(mode).X))
+            ImGui.SameLine();
+
+        ImGuiExtensions.TextColoredUnformatted(timeline.IsInspecting ? ViewerTheme.PrimaryText : ViewerTheme.Running, mode);
     }
 
     private static string FormatForkTick(ReplayBranchInfo branch)
@@ -263,41 +255,45 @@ public partial class SimulationViewer
         return Locale.GetString("timeline-fork-tick", ("tick", branch.Fork.Tick));
     }
 
-    private static void DrawTimelinePositionField(string label, AtmosTimelinePosition position)
+    private void DrawTimelineTransport(WorkbenchTimelineFrame timeline, float space, float playWidth)
     {
-        ImGuiExtensions.TextDisabledUnformatted(label);
-        ImGui.TextUnformatted(Locale.GetString("timeline-tick", ("tick", position.Tick)));
-        ImGuiExtensions.TextDisabledUnformatted(
-            Locale.GetString("timeline-through-operation", ("sequence", position.OperationSequence)));
-    }
+        string start = Locale.GetString("timeline-start-button");
+        string back = Locale.GetString("timeline-back-button");
+        string forward = Locale.GetString("timeline-forward-button");
+        string head = Locale.GetString("timeline-return-to-head-button");
+        float size = ImGui.GetFrameHeight();
+        float gap = ImGui.GetStyle().ItemSpacing.X;
+        bool labels = ButtonWidth(start) + ButtonWidth(back) + ButtonWidth(forward) + ButtonWidth(head) +
+                      4f * (Icons.Advance + ImGui.CalcTextSize(" ").X + gap) + playWidth <= space;
 
-    private void DrawTimelineTransport(WorkbenchTimelineFrame timeline)
-    {
-        bool atStart = timeline.Position.Tick <= timeline.Start.Tick;
-        bool atHead = timeline.Position == timeline.Head;
-        bool isLive = !timeline.IsInspecting;
-        bool navigationBlocked = IsTimelineNavigationBlocked;
-        var style = ImGui.GetStyle();
+        bool TransportButton(string glyph, string text, string id)
+        {
+            return labels
+                ? ImGui.Button($"{glyph} {text}##{id}")
+                : ToolbarIconButton(glyph, id, text, size);
+        }
 
-        ImGui.BeginDisabled(atStart || navigationBlocked);
-        if (ImGui.Button(Locale.GetString("timeline-start-button")))
+        bool blocked = IsTimelineNavigationBlocked;
+        ImGui.BeginDisabled(blocked || timeline.Position.Tick <= timeline.Start.Tick);
+        if (TransportButton(Icons.SkipBack, start, "timeline-start"))
             SeekTimelineTick(timeline.Start.Tick);
 
-        string backLabel = Locale.GetString("timeline-back-button");
-        SameLineOrWrap(backLabel, style);
-        if (ImGui.Button(backLabel))
+        ImGui.SameLine();
+        if (TransportButton(Icons.StepBack, back, "timeline-back"))
         {
-            ulong back = (ulong)GetTimelineStepTicks();
-            SeekTimelineTick(timeline.Position.Tick - Math.Min(back, timeline.Position.Tick - timeline.Start.Tick));
+            ulong step = (ulong)GetTimelineStepTicks();
+            SeekTimelineTick(timeline.Position.Tick - Math.Min(step, timeline.Position.Tick - timeline.Start.Tick));
         }
 
         ImGui.EndDisabled();
-
         // A busy host shows Pause, so a long step can be stopped from here.
         bool paused = _frame.RunState == WorkbenchRunState.Paused;
-        string playLabel = Locale.GetString(paused ? "timeline-play-button" : "common-pause");
-        SameLineOrWrap(playLabel, style);
-        if (ImGui.Button(playLabel))
+        string play = paused
+            ? $"{Icons.Play} {Locale.GetString("timeline-play-button")}"
+            : $"{Icons.Pause} {Locale.GetString("common-pause")}";
+        ImGui.SameLine();
+        ImGui.BeginDisabled(paused && !CanStartPlayback);
+        if (ImGui.Button($"{play}###timeline-play", new Vector2(playWidth, size)))
         {
             if (paused)
                 RunHost();
@@ -305,117 +301,283 @@ public partial class SimulationViewer
                 PauseHost();
         }
 
-        ImGui.BeginDisabled(isLive && !IsPaused || navigationBlocked);
-        string forwardLabel = Locale.GetString("timeline-forward-button");
-        SameLineOrWrap(forwardLabel, style);
-        if (ImGui.Button(forwardLabel))
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        ImGui.BeginDisabled(blocked || !timeline.IsInspecting && !IsPaused);
+        if (TransportButton(Icons.StepForward, forward, "timeline-forward"))
             StepTimelineForward(GetTimelineStepTicks());
 
         ImGui.EndDisabled();
-
-        string headLabel = Locale.GetString("timeline-return-to-head-button");
-        SameLineOrWrap(headLabel, style);
-        ImGui.BeginDisabled(isLive || atHead || navigationBlocked);
-        if (ImGui.Button(headLabel))
+        ImGui.SameLine();
+        ImGui.BeginDisabled(blocked || !timeline.IsInspecting || timeline.IsImported && timeline.Position == timeline.Head);
+        if (TransportButton(Icons.SkipForward, head, "timeline-head"))
             ReturnTimelineToHead();
 
         ImGui.EndDisabled();
+    }
 
-        ImGui.SetNextItemWidth(110f);
-        ImGui.InputInt(Locale.GetString("timeline-step-milliseconds") + "##timeline-step", ref _timelineStepMilliseconds, 10, 100);
+    private void DrawTimelineOptions(WorkbenchTimelineFrame timeline)
+    {
+        float font = ImGui.GetFontSize();
+        float width = ImGui.GetContentRegionAvail().X;
+        var style = ImGui.GetStyle();
+        float gap = style.ItemSpacing.X;
+        string center = Locale.GetString("timeline-keep-playhead-centered");
+        string simulate = Locale.GetString("timeline-simulate-while-scrubbing");
+        string history = Locale.GetString("timeline-show-branch-history");
+        string view = $"{Icons.SlidersHorizontal} {Locale.GetString("view")}";
+        string branch = Locale.GetString("timeline-branch-from-tick");
+        string branches = Locale.GetString("timeline-branches");
+        string window = Locale.GetString("timeline-visible-window");
+
+        ImGui.SetNextItemWidth(font * 4f);
+        ImGui.InputInt(Locale.GetString("timeline-step-milliseconds") + "##timeline-step", ref _timelineStepMilliseconds, 0, 0);
         _timelineStepMilliseconds = Math.Max(1, _timelineStepMilliseconds);
         ImGuiExtensions.QuestionTooltip(
             Locale.GetString("timeline-step-description", ("ticks", QuantityFormat.Ticks(GetTimelineStepTicks()))));
-    }
 
-    private void DrawReplayStatus(WorkbenchTimelineFrame timeline)
-    {
-        if (timeline.LastReplay is { } replay)
+        float secondsWidth = font * 6.5f;
+        if (FitsOnLine(ImGui.CalcTextSize(window).X + gap + secondsWidth))
+            ImGui.SameLine();
+
+        ImGui.AlignTextToFramePadding();
+        ImGuiExtensions.TextDisabledUnformatted(window);
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(secondsWidth);
+        ImGui.SliderFloat("##timeline-visible-seconds", ref _timelineVisibleSeconds, TimelineTiming.MinimumVisibleSeconds(GetTickRate()),
+            MaximumTimelineSeconds(timeline), "%.2f s", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp);
+
+        float CheckWidth(string text) => ImGui.GetFrameHeight() + style.ItemInnerSpacing.X + ImGui.CalcTextSize(text).X;
+        int group = _operationIndex.FindGroup(timeline.Position.Tick);
+        int count = group < 0 ? 0 : _operationIndex.GetCount(group);
+        string operations = Locale.GetString("timeline-operations", ("count", count));
+        float endWidth = _document.TimelineInspectorOpen ? 0f : ButtonWidth(operations) + gap;
+        float branchWidth = ButtonWidth(branch) + ImGuiExtensions.QuestionTooltipWidth() + gap;
+        if (timeline.CanContinueSelectedBranch)
+            branchWidth += ButtonWidth(Locale.GetString("timeline-continue-branch")) + ImGuiExtensions.QuestionTooltipWidth() + gap;
+
+        bool expanded = FitsOnLine(CheckWidth(center) + CheckWidth(simulate) + CheckWidth(history) +
+            ImGuiExtensions.QuestionTooltipWidth() + gap * 3f + branchWidth + endWidth + ButtonWidth(view) + gap);
+
+        bool column = width < font * 45f;
+        bool inlineCenter = column || FitsOnLine(CheckWidth(center) + gap + ButtonWidth(view) + gap +
+            ButtonWidth(branches) + gap + endWidth);
+        if (inlineCenter)
         {
-            if (ImGui.BeginTable(
-                    "ReplayResult##replay",
-                    3,
-                    ImGuiTableFlags.Borders | ImGuiTableFlags.SizingStretchSame))
-            {
-                ImGui.TableNextColumn();
-                DrawTimelinePositionField(Locale.GetString("timeline-checkpoint"), replay.Checkpoint);
-                ImGui.TableNextColumn();
-                ImGuiExtensions.StatusField(
-                    Locale.GetString("timeline-re-simulated"),
-                    QuantityFormat.Ticks(checked((long)replay.SimulatedTicks)));
+            if (FitsOnLine(CheckWidth(center)))
+                ImGui.SameLine();
 
-                ImGui.TableNextColumn();
-                ImGuiExtensions.StatusField("ELAPSED", $"{replay.Elapsed.TotalMilliseconds:F2} ms");
-                ImGui.EndTable();
+            ImGui.Checkbox(center, ref _keepTimelinePlayheadCentered);
+        }
+
+        if (expanded)
+        {
+            ImGui.SameLine();
+            DrawScrubOptions(simulate, history);
+        }
+
+        bool inlineBranch = expanded || column || FitsOnLine(ButtonWidth(view) + gap + branchWidth + endWidth);
+        if (!expanded || !_keepTimelinePlayheadCentered)
+        {
+            SameLineOrWrap(view, style);
+            if (ImGui.Button(view))
+                ImGui.OpenPopup("timeline-view");
+
+            if (ImGui.BeginPopup("timeline-view"))
+            {
+                if (!inlineCenter)
+                    ImGui.Checkbox(center, ref _keepTimelinePlayheadCentered);
+
+                if (!_keepTimelinePlayheadCentered)
+                {
+                    ImGui.SetNextItemWidth(font * 9f);
+                    if (InputTick(Locale.GetString("timeline-first-visible-tick"), ref _document.TimelineFirstTick))
+                        _document.TimelineFirstTick = Math.Clamp(_document.TimelineFirstTick,
+                            checked((long)timeline.Start.Tick), checked((long)timeline.MaximumHeadTick));
+                }
+
+                if (!expanded)
+                    DrawScrubOptions(simulate, history, false);
+
+                ImGui.EndPopup();
             }
         }
 
-        (string state, string explanation, var stateColor) = timeline.IsVerified switch
+        if (inlineBranch)
         {
-            true => (Locale.GetString("timeline-verified"), Locale.GetString("timeline-replay-matches-reference-hash"),
-                ViewerTheme.Running),
-            false => (Locale.GetString("timeline-divergent"), Locale.GetString("timeline-replay-does-not-match-reference-hash"),
-                ViewerTheme.ReplayDivergence),
-            null => (Locale.GetString("timeline-unverified"), Locale.GetString("timeline-no-reference-hash-available"),
-                ViewerTheme.SecondaryText)
-        };
+            if (FitsOnLine(branchWidth - gap))
+                ImGui.SameLine();
 
-        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-verification"));
-        ImGuiExtensions.TextColoredUnformatted(stateColor, state);
-        ImGuiExtensions.TextDisabledUnformatted(explanation);
+            DrawTimelineBranchActions(timeline);
+        }
+        else
+        {
+            SameLineOrWrap(branches, style);
+            if (ImGui.Button(branches))
+                ImGui.OpenPopup("timeline-branches");
+
+            if (ImGui.BeginPopup("timeline-branches"))
+            {
+                DrawTimelineBranchActions(timeline);
+                ImGui.EndPopup();
+            }
+        }
+
+        if (!_document.TimelineInspectorOpen)
+        {
+            SameLineOrWrap(operations, style);
+            if (ImGui.Button(operations + "###timeline-operations"))
+                _document.TimelineInspectorOpen = true;
+        }
+    }
+
+    private void DrawScrubOptions(string simulate, string history, bool inline = true)
+    {
+        if (ImGui.Checkbox(simulate, ref _simulateWhileScrubbing))
+            _document.PendingScrubTick = null;
+
+        if (inline)
+            ImGui.SameLine();
+
+        ImGui.Checkbox(history, ref _showBranchHistory);
+        ImGuiExtensions.QuestionTooltip(Locale.GetString("timeline-show-branch-history-tooltip"));
+    }
+
+    private void DrawTimelineBranchActions(WorkbenchTimelineFrame timeline)
+    {
+        ImGui.BeginDisabled(IsTimelineNavigationBlocked);
+        if (timeline.CanContinueSelectedBranch)
+        {
+            if (ImGui.Button(Locale.GetString("timeline-continue-branch")))
+                ContinueTimelineBranch();
+
+            ImGuiExtensions.QuestionTooltip(Locale.GetString("timeline-continue-branch-effect"));
+            SameLineOrWrap(Locale.GetString("timeline-branch-from-tick"), ImGui.GetStyle());
+        }
+
+        if (ImGui.Button(Locale.GetString("timeline-branch-from-tick")))
+            CreateTimelineBranch();
+
+        ImGuiExtensions.QuestionTooltip(Locale.GetString("timeline-branch-from-tick-tooltip"));
+        ImGui.EndDisabled();
+    }
+
+    private void DrawReplayDetails(WorkbenchTimelineFrame timeline)
+    {
+        string details = Locale.GetString("timeline-replay-details");
+        float statusOffset = ImGui.GetTreeNodeToLabelSpacing() + ButtonWidth(details) + ImGui.GetStyle().ItemSpacing.X;
+        float width = ImGui.GetContentRegionAvail().X;
+        bool open = ImGui.CollapsingHeader(details + "###timeline-replay-details");
+        string verification = timeline.IsVerified switch
+        {
+            true => Locale.GetString(open ? "timeline-replay-matches-reference-hash" : "timeline-verified"),
+            false => $"{Icons.CircleX} {Locale.GetString("timeline-divergent")}",
+            null => Locale.GetString(open ? "timeline-no-reference-hash-available" : "timeline-unverified")
+        };
+        if (statusOffset + ImGui.CalcTextSize(verification).X + ImGui.GetStyle().FramePadding.X <= width)
+        {
+            ImGui.SameLine(ImGui.GetCursorPosX() + statusOffset);
+            ImGui.TextUnformatted(verification);
+        }
+        else
+        {
+            ImGui.Indent();
+            ImGuiExtensions.TextWrappedUnformatted(verification);
+            ImGui.Unindent();
+        }
+
+        if (timeline.IsVerified == false)
+            ImGuiExtensions.Feedback(Locale.GetString("timeline-replay-does-not-match-reference-hash"), true);
+
+        if (!open)
+            return;
+
+        ImGui.Indent();
+        using (var table = ImGuiExtensions.BeginWrappedDefinitionTable("##timeline-positions"))
+        {
+            if (table.IsVisible)
+            {
+                if (GetSelectedBranch() is { } branch)
+                    DrawTimelinePositionField(Locale.GetString("properties-fork"), branch.Fork);
+
+                DrawTimelinePositionField(Locale.GetString("timeline-start"), timeline.Start);
+                DrawTimelinePositionField(Locale.GetString("timeline-head"), timeline.Head);
+                DrawTimelinePositionField(Locale.GetString("timeline-selected"), timeline.Position);
+                if (timeline.LastReplay is { } replay)
+                {
+                    DrawTimelinePositionField(Locale.GetString("timeline-checkpoint"), replay.Checkpoint);
+                    ImGuiExtensions.DefinitionRow(Locale.GetString("timeline-re-simulated"), QuantityFormat.Ticks(checked((long)replay.SimulatedTicks)));
+                    ImGuiExtensions.DefinitionRow(Locale.GetString("timeline-elapsed"), QuantityFormat.Format(replay.Elapsed.TotalMilliseconds, "ms"));
+                }
+            }
+        }
+
+        DrawInitialSolverStages(timeline);
+        ImGui.Unindent();
+    }
+
+    private static void DrawTimelinePositionField(string label, AtmosTimelinePosition position)
+    {
+        ImGuiExtensions.DefinitionRow(label, Locale.GetString("timeline-tick", ("tick", position.Tick)));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-through-operation", ("sequence", position.OperationSequence)));
+    }
+
+    private void SelectTimelineOperation(AtmosWorldRecordedOperation operation)
+    {
+        _document.TimelineOperation = operation;
+        _document.TimelineInspectorOpen = true;
     }
 
     private void DrawTimelineOperations(WorkbenchTimelineFrame timeline)
     {
-        int group = _operationIndex.FindGroup(timeline.Position.Tick);
-        int tickOperationCount = group < 0 ? 0 : _operationIndex.GetCount(group);
-
-        DrawInitialSolverStages(timeline);
-
-        ImGui.SeparatorText(Locale.GetString("timeline-done-in-tick", ("tick", timeline.Position.Tick), ("count", tickOperationCount)));
-        if (tickOperationCount == 0)
-            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-no-external-operations-recorded"));
-        else
-            DrawTickOperationList(group, tickOperationCount);
-
-        if (_document.TimelineOperation is { } selected)
+        ulong tick = _document.TimelineOperation?.AfterTick ?? timeline.Position.Tick;
+        int group = _operationIndex.FindGroup(tick);
+        int count = group < 0 ? 0 : _operationIndex.GetCount(group);
+        string heading = Locale.GetString("timeline-done-in-tick", ("tick", tick), ("count", count));
+        ImGui.SetNextItemOpen(true);
+        if (!ImGui.TreeNodeEx(heading + "###timeline-inspector-heading", ImGuiTreeNodeFlags.NoTreePushOnOpen))
         {
-            ImGui.SeparatorText(Locale.GetString("timeline-selected-operation"));
-            if (ImGui.BeginTable(
-                    "SelectedOperation##replay",
-                    3,
-                    ImGuiTableFlags.Borders | ImGuiTableFlags.SizingStretchSame))
-            {
-                ImGui.TableNextColumn();
-                ImGuiExtensions.StatusField(Locale.GetString("timeline-operation"), DescribeOperation(selected));
-                ImGui.TableNextColumn();
-                ImGuiExtensions.StatusField(Locale.GetString("timeline-done-in-tick-label"), selected.AfterTick.ToString());
-                ImGui.TableNextColumn();
-                ImGuiExtensions.StatusField(Locale.GetString("timeline-order"), _operationIndex.GetOrder(selected).ToString());
-                ImGui.EndTable();
-            }
-
-            if (selected.Operation is AtmosWorldSimulationOperation { Operation: SetVoxelMixtureOperation mixture })
-                DrawRecordedMixture(mixture.Gases);
-
-            if (selected.Operation is SetGasMixtureOperation pooled)
-                DrawRecordedMixture(pooled.Gases);
-
-            if (selected.Operation is SetAtmosWorldConfigOperation config)
-                DrawRecordedConfiguration(config.Config);
-
-            if (selected.Operation is SetAtmosWorldSolverLayoutOperation layout)
-                DrawRecordedSolverLayout(layout.Stages);
-
-            if (ImGui.CollapsingHeader(Locale.GetString("timeline-recorded-data")))
-                ImGuiExtensions.TextWrappedUnformatted(selected.Operation.ToString());
-
-            ImGui.BeginDisabled(IsTimelineNavigationBlocked);
-            if (ImGui.Button(Locale.GetString("timeline-inspect-after-operation")))
-                SeekTimelinePosition(selected.Position);
-
-            ImGui.EndDisabled();
+            _document.TimelineInspectorOpen = false;
+            _document.TimelineOperation = null;
+            return;
         }
+
+        if (count == 0)
+        {
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-no-external-operations-recorded"));
+            return;
+        }
+
+        DrawTickOperationList(group, count);
+        if (_document.TimelineOperation is not { } selected)
+            return;
+
+        ImGui.BeginDisabled(IsTimelineNavigationBlocked);
+        if (ImGui.Button(Locale.GetString("timeline-inspect-after-operation")))
+            SeekTimelinePosition(selected.Position);
+
+        ImGui.EndDisabled();
+        string recordedData = Locale.GetString("timeline-recorded-data");
+        if (FitsOnLine(ButtonWidth(recordedData) + ImGui.GetTreeNodeToLabelSpacing()))
+            ImGui.SameLine();
+
+        if (ImGui.TreeNodeEx(recordedData, ImGuiTreeNodeFlags.NoTreePushOnOpen | ImGuiTreeNodeFlags.FramePadding))
+        {
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-operation-sequence", ("sequence", selected.Sequence)));
+            ImGuiExtensions.TextWrappedUnformatted(selected.Operation.ToString());
+        }
+
+        if (selected.Operation is AtmosWorldSimulationOperation { Operation: SetVoxelMixtureOperation mixture })
+            DrawRecordedMixture(mixture.Gases);
+
+        if (selected.Operation is SetGasMixtureOperation pooled)
+            DrawRecordedMixture(pooled.Gases);
+
+        if (selected.Operation is SetAtmosWorldConfigOperation config)
+            DrawRecordedConfiguration(config.Config);
+
+        if (selected.Operation is SetAtmosWorldSolverLayoutOperation layout)
+            DrawRecordedSolverLayout(layout.Stages);
     }
 
     /// <summary>
@@ -430,16 +592,22 @@ public partial class SimulationViewer
     {
         const int maxVisibleRows = 8;
         float rowHeight = ImGui.GetTextLineHeightWithSpacing();
-        float headerHeight = rowHeight;
-        float listHeight = headerHeight + Math.Min(count, maxVisibleRows) * rowHeight + 4f;
-        if (!ImGui.BeginChild("TickOperations##replay", new Vector2(0f, listHeight), ImGuiChildFlags.Borders))
+        var style = ImGui.GetStyle();
+        float headerHeight = rowHeight + style.ItemSpacing.Y + 1f;
+        float listHeight = headerHeight + Math.Min(count, maxVisibleRows) * rowHeight + 2f * style.ItemSpacing.Y;
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(style.WindowPadding.X, style.ItemSpacing.Y));
+        bool visibleList = ImGui.BeginChild("TickOperations##replay", new Vector2(0f, listHeight), ImGuiChildFlags.Borders);
+        ImGui.PopStyleVar();
+        if (!visibleList)
         {
             ImGui.EndChild();
             return;
         }
 
-        const float operationColumn = 72f;
-        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-order"));
+        string order = Locale.GetString("timeline-order");
+        float operationColumn = ImGui.GetCursorPosX() + Math.Max(ImGui.CalcTextSize(order).X,
+            ImGui.CalcTextSize(count.ToString(CultureInfo.InvariantCulture)).X) + 2f * style.ItemSpacing.X;
+        ImGuiExtensions.TextDisabledUnformatted(order);
         ImGui.SameLine(operationColumn);
         ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-operation"));
         ImGui.Separator();
@@ -461,7 +629,7 @@ public partial class SimulationViewer
                     $"{visible}##operation-{operation.Sequence}",
                     _document.TimelineOperation is { } current && current.Sequence == operation.Sequence))
             {
-                _document.TimelineOperation = operation;
+                SelectTimelineOperation(operation);
             }
 
             if (visible != name)
@@ -485,7 +653,8 @@ public partial class SimulationViewer
             return;
         }
 
-        using var table = ImGuiExtensions.BeginTable("RecordedMixture##replay", 2, ReplayRecordTableFlags);
+        using var table = ImGuiExtensions.BeginTable("RecordedMixture##replay", 2,
+            ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.NoSavedSettings);
         if (!table.IsVisible)
             return;
 
@@ -774,88 +943,78 @@ public partial class SimulationViewer
         return value.ToString("R", CultureInfo.InvariantCulture);
     }
 
+    private bool _timelineTrackDragStartedOnMarker;
+    private readonly TimelineLegendEntry[] _timelineLegend = new TimelineLegendEntry[TimelineLegendEntries.Length];
+
+    // A thick ImGui line can shift by one pixel as its length changes. A filled rectangle keeps the same pixel rows.
+    private static void DrawTimelineBar(ImDrawListPtr draw, float left, float right, float centerY, float height, uint color)
+    {
+        float rows = Math.Max(1f, MathF.Round(height));
+        float top = MathF.Round(centerY) - MathF.Floor(rows * 0.5f);
+        draw.AddRectFilled(new Vector2(left, top), new Vector2(right, top + rows), color);
+    }
+
     private void DrawTimelineTrack(WorkbenchTimelineFrame timeline)
     {
         var origin = ImGui.GetCursorScreenPos();
-        float width = Math.Max(1f, ImGui.GetContentRegionAvail().X);
+        var available = ImGui.GetContentRegionAvail();
+        float width = Math.Max(1f, available.X);
+        float left = origin.X + 8f;
+        float right = MathF.Max(left + 1f, origin.X + width - 8f);
+        float plotWidth = right - left;
         float lineHeight = ImGui.GetTextLineHeight();
-
-        // Bands from the top: header and legend, checkpoint markers, operation ticks, the restorable bar on the
-        // plot baseline, then two axis label lines. The hit tests below use the same bands.
-        float markerTop = MathF.Max(18f, lineHeight + 5f);
-        float plotBottom = markerTop + 40f;
-        float axisTop = plotBottom + 5f;
-        float height = axisTop + lineHeight * 2f + 5f;
+        string title = Locale.GetString("replay-timeline-axis-title");
+        var legend = GetTimelineLegend(true, timeline.IsVerified == false);
+        float headerHeight = GetTimelineHeaderHeight(title, legend, plotWidth, lineHeight);
+        float axisHeight = lineHeight * 2f + 8f;
+        float bodyAvailable = available.Y - headerHeight - axisHeight - 2f * ImGui.GetFrameHeightWithSpacing();
+        float plotHeight = Math.Clamp(bodyAvailable, 22f, 36f);
+        float markerTop = origin.Y + headerHeight;
+        float plotBottom = markerTop + plotHeight;
+        float height = headerHeight + plotHeight + axisHeight;
         var draw = ImGui.GetWindowDrawList();
         uint recessedSurface = ImGui.ColorConvertFloat4ToU32(ViewerTheme.RecessedSurface);
         uint structuralLine = ImGui.ColorConvertFloat4ToU32(ViewerTheme.StructuralLine);
         uint secondaryText = ImGui.ColorConvertFloat4ToU32(ViewerTheme.SecondaryText);
         uint primaryText = ImGui.ColorConvertFloat4ToU32(ViewerTheme.PrimaryText);
-        uint operationColor = ImGui.ColorConvertFloat4ToU32(ViewerTheme.ReplayOperation);
         uint checkpointColor = ImGui.ColorConvertFloat4ToU32(ViewerTheme.ReplayCheckpoint);
         uint divergenceColor = ImGui.ColorConvertFloat4ToU32(ViewerTheme.ReplayDivergence);
         ImGui.InvisibleButton("##timeline-track", new Vector2(width, height));
         bool hovered = ImGui.IsItemHovered();
+        var mouse = ImGui.GetMousePos();
+        bool clicked = hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left);
         draw.PushClipRect(origin, origin + new Vector2(width, height), true);
         draw.AddRectFilled(origin, origin + new Vector2(width, height), recessedSurface);
         draw.AddRect(origin, origin + new Vector2(width, height), structuralLine);
 
         float Map(double tick)
         {
-            return origin.X + (float)((tick - _document.TimelineFirstTick) / _timelineVisibleTicks * width);
+            return left + (float)((tick - _document.TimelineFirstTick) / _timelineVisibleTicks * plotWidth);
         }
 
-        string trackTitle = Locale.GetString("replay-timeline-axis-title");
-        draw.AddText(origin + new Vector2(8f, 4f), secondaryText, trackTitle);
-        DrawTimelineLegend(
-            draw,
-            origin.X + 8f + ImGui.CalcTextSize(trackTitle).X + 16f,
-            origin.X + width - 8f,
-            origin.Y + 4f,
-            true,
-            timeline.IsVerified == false);
+        DrawTimelineHeader(draw, title, legend, left, right, origin.Y + 4f, lineHeight, secondaryText);
+        DrawTimelineAxis(draw, left, plotWidth, markerTop, plotBottom, lineHeight, structuralLine, secondaryText);
+        double lastVisibleTick = (double)_document.TimelineFirstTick + _timelineVisibleTicks;
 
-        long tickStep = GetTimelineTickStep(_timelineVisibleTicks);
-        double lastVisibleTick = _document.TimelineFirstTick + _timelineVisibleTicks;
-        double firstTick = Math.Ceiling(_document.TimelineFirstTick / (double)tickStep) * tickStep;
-        for (double tick = firstTick; tick <= lastVisibleTick; tick += tickStep)
-        {
-            float x = Map(tick);
-            draw.AddLine(
-                new Vector2(x, origin.Y + markerTop),
-                new Vector2(x, origin.Y + plotBottom),
-                structuralLine);
-
-            DrawTimelineAxisLabel(draw, tick, x + 3f, origin.Y + axisTop, origin.X + width - 3f, secondaryText);
-        }
-
-        draw.AddLine(
-            new Vector2(origin.X, origin.Y + plotBottom),
-            new Vector2(origin.X + width, origin.Y + plotBottom),
-            structuralLine);
+        draw.AddLine(new Vector2(left, plotBottom), new Vector2(right, plotBottom), structuralLine);
 
         if (timeline.Head.Tick >= (double)_document.TimelineFirstTick && timeline.Start.Tick <= lastVisibleTick)
         {
-            float restorableStart = Math.Clamp(Map(timeline.Start.Tick), origin.X, origin.X + width);
-            float restorableEnd = Math.Clamp(Map(timeline.Head.Tick), origin.X, origin.X + width);
+            float restorableStart = Math.Clamp(Map(timeline.Start.Tick), left, right);
+            float restorableEnd = Math.Clamp(Map(timeline.Head.Tick), left, right);
             if (restorableEnd - restorableStart < 4f)
             {
                 float center = (restorableStart + restorableEnd) * 0.5f;
-                restorableStart = Math.Max(origin.X, center - 2f);
-                restorableEnd = Math.Min(origin.X + width, center + 2f);
+                restorableStart = Math.Max(left, center - 2f);
+                restorableEnd = Math.Min(right, center + 2f);
             }
 
-            draw.AddRectFilled(
-                new Vector2(restorableStart, origin.Y + plotBottom - 2f),
-                new Vector2(restorableEnd, origin.Y + plotBottom + 2f),
-                checkpointColor);
+            DrawTimelineBar(draw, restorableStart, restorableEnd, plotBottom, 4f, checkpointColor);
 
-            var mouse = ImGui.GetMousePos();
             if (hovered &&
                 mouse.X >= restorableStart &&
                 mouse.X <= restorableEnd &&
-                mouse.Y >= origin.Y + plotBottom - 4f &&
-                mouse.Y <= origin.Y + plotBottom + 4f)
+                MathF.Abs(mouse.Y - plotBottom) <= 3f)
             {
                 ImGuiExtensions.TooltipUnformatted(
                     Locale.GetString(
@@ -865,111 +1024,82 @@ public partial class SimulationViewer
             }
         }
 
-        // One marker per tick that has operations. A tick with many operations gets a thicker marker.
-        // Markers that land on the same pixel column as the previous one are skipped, so the draw cost
-        // is bounded by the track width and not by the operation count.
-        int lastColumn = int.MinValue;
-        int visibleGroup = _operationIndex.LowerBound((ulong)Math.Max(0L, _document.TimelineFirstTick - 1));
-        for (; visibleGroup < _operationIndex.TickCount; visibleGroup++)
+        float checkpointHeight = MathF.Min(12f, plotHeight * 0.4f);
+        float operationTop = markerTop + MathF.Min(12f, checkpointHeight + 2f);
+        float cursor = Map(_document.PendingScrubTick ?? (double)timeline.Position.Tick);
+        if (cursor >= left && cursor <= right)
         {
-            ulong operationTick = _operationIndex.GetTick(visibleGroup);
-            if (operationTick > lastVisibleTick)
-                break;
-
-            float x = Map(operationTick + 0.5);
-            if (x < origin.X || x > origin.X + width) continue;
-
-            int operationCount = _operationIndex.GetCount(visibleGroup);
-            int column = (int)MathF.Floor(x);
-            if (column != lastColumn)
-            {
-                lastColumn = column;
-                draw.AddLine(
-                    new Vector2(x, origin.Y + markerTop + 16f),
-                    new Vector2(x, origin.Y + markerTop + 36f),
-                    operationColor,
-                    operationCount > 1 ? 3f : 2f);
-            }
-
-            if (hovered &&
-                Math.Abs(ImGui.GetMousePos().X - x) < 4 &&
-                ImGui.GetMousePos().Y > origin.Y + markerTop + 12f &&
-                ImGui.GetMousePos().Y < origin.Y + plotBottom)
-            {
-                var first = _operationIndex.GetFirstOperation(visibleGroup);
-                ImGuiExtensions.TooltipUnformatted(
-                    operationCount == 1
-                        ? Locale.GetString("replay-single-operation-tooltip", ("code", first.Code), ("tick", operationTick))
-                        : Locale.GetString("replay-multiple-operations-tooltip", ("count", operationCount), ("tick", operationTick)));
-
-                if (ImGui.IsMouseClicked(ImGuiMouseButton.Left)) _document.TimelineOperation = first;
-            }
+            draw.AddLine(new Vector2(cursor, markerTop), new Vector2(cursor, plotBottom), primaryText, 2f);
         }
 
-        AtmosTimelinePosition? checkpointTarget = null;
+        int hoveredOperationGroup = DrawTimelineOperationMarkers(
+            draw, left, plotWidth, operationTop, plotBottom - 3f, hovered);
+
+        AtmosWorldReplayVerificationPoint? hoveredCheckpoint = null;
+        float checkpointDistance = float.PositiveInfinity;
         foreach (var point in timeline.Checkpoints)
         {
             float x = Map(point.Checkpoint.Position.Tick);
-            if (x < origin.X || x > origin.X + width) continue;
+            if (x < left || x > right) continue;
 
             bool divergent = timeline.Position == point.Hash.Position && timeline.IsVerified == false;
-            float halfWidth = divergent ? 6f : 5f;
+            float halfWidth = divergent ? checkpointHeight * 0.5f : 5f;
             if (divergent)
             {
-                DrawDivergenceMarker(draw, new Vector2(x, origin.Y + markerTop + 6f), halfWidth, divergenceColor);
+                DrawDivergenceMarker(draw, new Vector2(x, markerTop + halfWidth), halfWidth, divergenceColor);
             }
             else
             {
                 draw.AddTriangleFilled(
-                    new Vector2(x - halfWidth, origin.Y + markerTop),
-                    new Vector2(x + halfWidth, origin.Y + markerTop),
-                    new Vector2(x, origin.Y + markerTop + 12f),
+                    new Vector2(x - halfWidth, markerTop),
+                    new Vector2(x + halfWidth, markerTop),
+                    new Vector2(x, markerTop + checkpointHeight),
                     checkpointColor);
             }
 
-            if (hovered &&
-                Math.Abs(ImGui.GetMousePos().X - x) < halfWidth &&
-                ImGui.GetMousePos().Y > origin.Y + markerTop &&
-                ImGui.GetMousePos().Y < origin.Y + markerTop + 14f)
+            float distance = MathF.Abs(mouse.X - x);
+            if (hovered && distance <= halfWidth && distance < checkpointDistance &&
+                mouse.Y >= markerTop && mouse.Y < operationTop)
             {
-                string tooltip =
-                    Locale.GetString(
-                        "replay-checkpoint-tooltip",
-                        ("tick", point.Hash.Position.Tick),
-                        ("operationSequence", point.Hash.Position.OperationSequence),
-                        ("digest", point.Hash.Digest.ToString("x16", CultureInfo.InvariantCulture)));
-
-                if (divergent)
-                    tooltip += "\n" + Locale.GetString("replay-divergent-checkpoint-tooltip");
-
-                ImGuiExtensions.TooltipUnformatted(tooltip);
-                if (!IsTimelineNavigationBlocked && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
-                    checkpointTarget = point.Hash.Position;
+                hoveredCheckpoint = point;
+                checkpointDistance = distance;
             }
         }
 
-        if (checkpointTarget.HasValue) SeekTimelinePosition(checkpointTarget.Value);
-        float cursor = Map(_document.PendingScrubTick ?? (double)timeline.Position.Tick);
-        if (cursor >= origin.X && cursor <= origin.X + width)
+        if (clicked)
+            _timelineTrackDragStartedOnMarker = hoveredCheckpoint != null || hoveredOperationGroup >= 0;
+
+        if (hoveredCheckpoint is { } checkpoint)
         {
-            draw.AddLine(
-                new Vector2(cursor, origin.Y + markerTop),
-                new Vector2(cursor, origin.Y + plotBottom),
-                primaryText,
-                2f);
+            string tooltip = Locale.GetString(
+                "replay-checkpoint-tooltip",
+                ("tick", checkpoint.Hash.Position.Tick),
+                ("operationSequence", checkpoint.Hash.Position.OperationSequence),
+                ("digest", checkpoint.Hash.Digest.ToString("x16", CultureInfo.InvariantCulture)));
+
+            if (timeline.Position == checkpoint.Hash.Position && timeline.IsVerified == false)
+                tooltip += "\n" + Locale.GetString("replay-divergent-checkpoint-tooltip");
+
+            ImGuiExtensions.TooltipUnformatted(tooltip);
+            if (clicked && !IsTimelineNavigationBlocked)
+                SeekTimelinePosition(checkpoint.Hash.Position);
+        }
+        else if (hoveredOperationGroup >= 0)
+        {
+            InspectTimelineOperationMarker(hoveredOperationGroup, clicked);
         }
 
-        if (ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
+        if (!_timelineTrackDragStartedOnMarker && ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
         {
             // Pause once when the drag starts, so playback does not move the playhead under the pointer.
             if (_document.PendingScrubTick == null && !IsPaused)
                 PauseHost();
 
-            ScrubTimelineTo(GetScrubTick(timeline, origin.X, width));
+            ScrubTimelineTo(GetScrubTick(timeline, left, plotWidth));
         }
-        else if (hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left) && ImGui.GetMousePos().Y > origin.Y + plotBottom)
+        else if (clicked && !_timelineTrackDragStartedOnMarker && mouse.Y >= markerTop)
         {
-            ScrubTimelineTo(GetScrubTick(timeline, origin.X, width));
+            ScrubTimelineTo(GetScrubTick(timeline, left, plotWidth));
         }
 
         draw.PopClipRect();
@@ -979,11 +1109,20 @@ public partial class SimulationViewer
     {
         IReadOnlyList<ReplayBranchInfo> branches = timeline.Branches;
         float lineHeight = ImGui.GetTextLineHeight();
-        float headerHeight = MathF.Max(24f, lineHeight + 11f);
-        const float rowHeight = 28f;
+        float rowHeight = MathF.Max(28f, lineHeight + 12f);
         float axisHeight = lineHeight * 2f + 8f;
+        var available = ImGui.GetContentRegionAvail();
+        var style = ImGui.GetStyle();
+        string title = Locale.GetString("replay-timeline-axis-title");
+        var legend = GetTimelineLegend(false, timeline.IsVerified == false);
+        float labelWidth = MathF.Min(Math.Clamp(available.X * 0.22f, 76f, 170f), available.X * 0.4f);
+        float estimatedGraphWidth = available.X - labelWidth - 2f * style.WindowPadding.X - style.ScrollbarSize - 8f;
+        float headerHeight = GetTimelineHeaderHeight(title, legend, estimatedGraphWidth, lineHeight);
         float contentHeight = headerHeight + branches.Count * rowHeight + axisHeight;
-        float childHeight = Math.Min(contentHeight + 2f, 230f);
+        float childChrome = 2f * style.WindowPadding.Y + 2f;
+        float childHeight = MathF.Min(contentHeight + childChrome, MathF.Max(
+            headerHeight + Math.Min(branches.Count, 2) * rowHeight + childChrome,
+            MathF.Min(230f, available.Y - 2f * ImGui.GetFrameHeightWithSpacing())));
         ImGui.BeginChild(
             "BranchHistoryScroll##replay",
             new Vector2(0f, childHeight),
@@ -991,7 +1130,6 @@ public partial class SimulationViewer
 
         var origin = ImGui.GetCursorScreenPos();
         float width = Math.Max(1f, ImGui.GetContentRegionAvail().X);
-        float labelWidth = Math.Clamp(width * 0.22f, 108f, 170f);
         float graphLeft = origin.X + labelWidth;
         float graphWidth = Math.Max(1f, width - labelWidth - 6f);
         var draw = ImGui.GetWindowDrawList();
@@ -1000,9 +1138,10 @@ public partial class SimulationViewer
         uint secondaryText = ImGui.ColorConvertFloat4ToU32(ViewerTheme.SecondaryText);
         uint primaryText = ImGui.ColorConvertFloat4ToU32(ViewerTheme.PrimaryText);
         uint selectionHighlight = ImGui.ColorConvertFloat4ToU32(ViewerTheme.SelectionHighlight);
-        uint operationColor = ImGui.ColorConvertFloat4ToU32(ViewerTheme.ReplayOperation);
         uint checkpointColor = ImGui.ColorConvertFloat4ToU32(ViewerTheme.ReplayCheckpoint);
         uint divergenceColor = ImGui.ColorConvertFloat4ToU32(ViewerTheme.ReplayDivergence);
+        headerHeight = GetTimelineHeaderHeight(title, legend, graphWidth, lineHeight);
+        contentHeight = headerHeight + branches.Count * rowHeight + axisHeight;
         ImGui.InvisibleButton("##branch-history-track", new Vector2(width, contentHeight));
         bool hovered = ImGui.IsItemHovered();
         draw.AddRectFilled(origin, origin + new Vector2(width, contentHeight), recessedSurface);
@@ -1012,31 +1151,15 @@ public partial class SimulationViewer
             return graphLeft + (float)((tick - _document.TimelineFirstTick) / _timelineVisibleTicks * graphWidth);
         }
 
-        string trackTitle = Locale.GetString("replay-timeline-axis-title");
+        draw.PushClipRect(origin, new Vector2(graphLeft - 4f, origin.Y + headerHeight), true);
         draw.AddText(origin + new Vector2(6f, 4f), secondaryText, Locale.GetString("replay-session-branches-title"));
-        draw.AddText(new Vector2(graphLeft + 4f, origin.Y + 4f), secondaryText, trackTitle);
-        DrawTimelineLegend(
-            draw,
-            graphLeft + 4f + ImGui.CalcTextSize(trackTitle).X + 16f,
-            origin.X + width - 6f,
-            origin.Y + 4f,
-            false,
-            timeline.IsVerified == false);
+        draw.PopClipRect();
+        DrawTimelineHeader(draw, title, legend, graphLeft, graphLeft + graphWidth, origin.Y + 4f, lineHeight, secondaryText);
 
-        double lastVisibleTick = _document.TimelineFirstTick + _timelineVisibleTicks;
-        long tickStep = GetTimelineTickStep(_timelineVisibleTicks);
-        double firstTick = Math.Ceiling(_document.TimelineFirstTick / (double)tickStep) * tickStep;
+        double lastVisibleTick = (double)_document.TimelineFirstTick + _timelineVisibleTicks;
         float graphBottom = origin.Y + headerHeight + branches.Count * rowHeight;
-        for (double tick = firstTick; tick <= lastVisibleTick; tick += tickStep)
-        {
-            float x = Map(tick);
-            draw.AddLine(
-                new Vector2(x, origin.Y + headerHeight),
-                new Vector2(x, graphBottom),
-                structuralLine);
-
-            DrawTimelineAxisLabel(draw, tick, x + 3f, graphBottom + 4f, origin.X + width - 3f, secondaryText);
-        }
+        DrawTimelineAxis(draw, graphLeft, graphWidth, origin.Y + headerHeight, graphBottom, lineHeight, structuralLine, secondaryText);
+        draw.AddLine(new Vector2(graphLeft, graphBottom), new Vector2(graphLeft + graphWidth, graphBottom), structuralLine);
 
         var rowById = new Dictionary<int, int>();
         for (int index = 0; index < branches.Count; index++)
@@ -1053,12 +1176,14 @@ public partial class SimulationViewer
             uint labelColor = branch.IsSelected ? primaryText : secondaryText;
             uint laneColor = branch.IsSelected ? selectionHighlight : secondaryText;
             string branchLabel = branch.IsSelected ? $"> {branch.Name}" : $"  {branch.Name}";
+            draw.PushClipRect(origin, new Vector2(graphLeft - 4f, graphBottom), true);
             draw.AddText(new Vector2(origin.X + 6f, y - lineHeight * 0.5f), labelColor, branchLabel);
+            draw.PopClipRect();
 
             float startX = Math.Clamp(Map(branch.Fork.Tick), graphLeft, graphLeft + graphWidth);
             float headX = Math.Clamp(Map(branch.Head.Tick), graphLeft, graphLeft + graphWidth);
             if (branch.Head.Tick >= (ulong)_document.TimelineFirstTick && branch.Fork.Tick <= lastVisibleTick)
-                draw.AddLine(new Vector2(startX, y), new Vector2(headX, y), laneColor, branch.IsSelected ? 4f : 2f);
+                DrawTimelineBar(draw, startX, headX, y, branch.IsSelected ? 4f : 2f, laneColor);
 
             bool forkVisible = branch.Fork.Tick >= (ulong)_document.TimelineFirstTick && branch.Fork.Tick <= lastVisibleTick;
             if (forkVisible &&
@@ -1080,31 +1205,6 @@ public partial class SimulationViewer
 
             if (branch.IsSelected)
                 selectedY = y;
-        }
-
-        // One marker per tick with operations, skipping repeated pixel columns, as in the main track.
-        int lastOperationColumn = int.MinValue;
-        int operationGroup = _operationIndex.LowerBound((ulong)Math.Max(0L, _document.TimelineFirstTick - 1));
-        for (; operationGroup < _operationIndex.TickCount; operationGroup++)
-        {
-            ulong operationTick = _operationIndex.GetTick(operationGroup);
-            if (operationTick > lastVisibleTick)
-                break;
-
-            float x = Map(operationTick + 0.5);
-            if (x < graphLeft || x > graphLeft + graphWidth)
-                continue;
-
-            int column = (int)MathF.Floor(x);
-            if (column == lastOperationColumn)
-                continue;
-
-            lastOperationColumn = column;
-            draw.AddLine(
-                new Vector2(x, selectedY - 9f),
-                new Vector2(x, selectedY + 9f),
-                operationColor,
-                _operationIndex.GetCount(operationGroup) > 1 ? 3f : 2f);
         }
 
         foreach (var point in timeline.Checkpoints)
@@ -1136,7 +1236,17 @@ public partial class SimulationViewer
                 2f);
         }
 
-        if (hovered)
+        int hoveredOperationGroup = DrawTimelineOperationMarkers(
+            draw, graphLeft, graphWidth, selectedY, selectedY + 10f, hovered);
+        bool clicked = hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left);
+        if (clicked)
+            _timelineTrackDragStartedOnMarker = hoveredOperationGroup >= 0;
+
+        if (hoveredOperationGroup >= 0)
+        {
+            InspectTimelineOperationMarker(hoveredOperationGroup, clicked);
+        }
+        else if (hovered)
         {
             var mouse = ImGui.GetMousePos();
             int hoveredRow = (int)((mouse.Y - origin.Y - headerHeight) / rowHeight);
@@ -1153,7 +1263,7 @@ public partial class SimulationViewer
                         ? string.Empty
                         : "\n" + Locale.GetString("replay-inspect-branch-tooltip")));
 
-                if (!IsPipelineInteractionBlocked && mouse.X >= graphLeft && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+                if (!IsPipelineInteractionBlocked && mouse.X >= graphLeft && clicked)
                 {
                     long tick = GetBranchHistoryTick(hoveredBranch, mouse.X, graphLeft, graphWidth);
                     if (hoveredBranch.IsSelected)
@@ -1162,6 +1272,7 @@ public partial class SimulationViewer
                         SelectTimelineBranch(hoveredBranch.Id, (ulong)tick);
                 }
                 else if (hoveredBranch.IsSelected &&
+                         !_timelineTrackDragStartedOnMarker &&
                          mouse.X >= graphLeft &&
                          ImGui.IsItemActive() &&
                          ImGui.IsMouseDragging(ImGuiMouseButton.Left))
@@ -1174,86 +1285,224 @@ public partial class SimulationViewer
         ImGui.EndChild();
     }
 
-    private void DrawTimelineAxisLabel(
-        ImDrawListPtr draw,
-        double tick,
-        float x,
-        float top,
-        float right,
-        uint color)
-    {
-        string tickLabel = tick.ToString("0", CultureInfo.InvariantCulture);
-        string timeLabel = QuantityFormat.Format(GetTimelineTime((ulong)Math.Max(0d, tick)), "s");
-        float labelWidth = MathF.Max(ImGui.CalcTextSize(tickLabel).X, ImGui.CalcTextSize(timeLabel).X);
-        if (x + labelWidth > right)
-            return;
-
-        draw.AddText(new Vector2(x, top), color, timeLabel);
-        draw.AddText(new Vector2(x, top + ImGui.GetTextLineHeight()), color, tickLabel);
-    }
-
-    /// <summary>
-    ///     Draws the track legend right-aligned in the header strip, using the same marker shapes as the track.
-    /// </summary>
-    /// <remarks>
-    ///     Entries that do not fit between <paramref name="left" /> and <paramref name="right" /> are dropped in
-    ///     reverse <see cref="TimelineLegendEntries" /> priority, so a narrow panel keeps the divergence and checkpoint
-    ///     entries longest.
-    /// </remarks>
-    private static void DrawTimelineLegend(
+    private int DrawTimelineOperationMarkers(
         ImDrawListPtr draw,
         float left,
-        float right,
+        float width,
         float top,
-        bool showRestorable,
-        bool showDivergence)
+        float bottom,
+        bool hovered)
     {
-        const float swatchWidth = 12f;
-        const float swatchGap = 4f;
-        const float entryGap = 14f;
-
-        int count = TimelineLegendEntries.Length;
-        Span<bool> included = stackalloc bool[count];
-        Span<float> labelWidths = stackalloc float[count];
-        float available = right - left;
-        float used = 0f;
-        for (int priority = 0; priority < count; priority++)
+        uint color = ImGui.ColorConvertFloat4ToU32(ViewerTheme.ReplayOperation);
+        var mouse = ImGui.GetMousePos();
+        bool pointerInBand = hovered && mouse.Y >= top && mouse.Y <= bottom;
+        int hoveredGroup = -1;
+        float nearestDistance = 4f;
+        float? selectedX = null;
+        ulong? selectedTick = _document.TimelineOperation?.AfterTick;
+        ulong firstTick = (ulong)_document.TimelineFirstTick;
+        ulong endTick = firstTick + (ulong)_timelineVisibleTicks;
+        int lastColumn = int.MinValue;
+        for (int group = _operationIndex.LowerBound(firstTick); group < _operationIndex.TickCount; group++)
         {
-            for (int index = 0; index < count; index++)
+            ulong tick = _operationIndex.GetTick(group);
+            if (tick >= endTick)
+                break;
+
+            float x = left + (float)((tick - firstTick + 0.5d) / _timelineVisibleTicks * width);
+            bool selected = selectedTick == tick;
+            if (selected)
+                selectedX = x;
+
+            int column = (int)MathF.Floor(x);
+            if (column == lastColumn && !selected)
+                continue;
+
+            lastColumn = column;
+            draw.AddLine(new Vector2(x, top), new Vector2(x, bottom), color, _operationIndex.GetCount(group) > 1 ? 3f : 2f);
+
+            float distance = MathF.Abs(mouse.X - x);
+            if (pointerInBand && (distance < nearestDistance || selected && distance == nearestDistance))
             {
-                var entry = TimelineLegendEntries[index];
-                if (entry.Priority != priority ||
-                    entry.Marker == TimelineLegendMarker.Restorable && !showRestorable ||
-                    entry.Marker == TimelineLegendMarker.Divergence && !showDivergence)
-                {
-                    continue;
-                }
-
-                labelWidths[index] = ImGui.CalcTextSize(entry.Label).X;
-                float entryWidth = swatchWidth + swatchGap + labelWidths[index];
-                float needed = used == 0f ? entryWidth : used + entryGap + entryWidth;
-                if (needed > available)
-                    continue;
-
-                included[index] = true;
-                used = needed;
+                hoveredGroup = group;
+                nearestDistance = distance;
             }
         }
 
-        uint labelColor = ImGui.ColorConvertFloat4ToU32(ViewerTheme.SecondaryText);
-        var swatchSize = new Vector2(swatchWidth, ImGui.GetTextLineHeight());
-        float x = right;
-        for (int index = count - 1; index >= 0; index--)
+        if (selectedX is { } markerX)
         {
-            if (!included[index])
+            uint selection = ImGui.ColorConvertFloat4ToU32(ViewerTheme.SelectionHighlight);
+            draw.AddRectFilled(new Vector2(markerX - 4f, top), new Vector2(markerX + 4f, bottom), selection);
+            draw.AddLine(new Vector2(markerX, top), new Vector2(markerX, bottom), color, 3f);
+        }
+
+        return hoveredGroup;
+    }
+
+    private void InspectTimelineOperationMarker(int group, bool clicked)
+    {
+        var first = _operationIndex.GetFirstOperation(group);
+        int count = _operationIndex.GetCount(group);
+        ImGuiExtensions.TooltipUnformatted(
+            count == 1
+                ? Locale.GetString("replay-single-operation-tooltip", ("code", first.Code), ("tick", first.AfterTick))
+                : Locale.GetString("replay-multiple-operations-tooltip", ("count", count), ("tick", first.AfterTick)));
+
+        if (clicked)
+            SelectTimelineOperation(first);
+    }
+
+    private void DrawTimelineAxis(
+        ImDrawListPtr draw,
+        float left,
+        float width,
+        float top,
+        float bottom,
+        float lineHeight,
+        uint gridColor,
+        uint labelColor)
+    {
+        ulong firstVisibleTick = (ulong)_document.TimelineFirstTick;
+        ulong lastVisibleTick = firstVisibleTick + (ulong)_timelineVisibleTicks;
+        int tickRate = GetTickRate();
+        float sampleWidth = MathF.Max(
+            ImGui.CalcTextSize(lastVisibleTick.ToString(CultureInfo.InvariantCulture)).X,
+            ImGui.CalcTextSize(QuantityFormat.Format(lastVisibleTick / (double)tickRate, "s")).X);
+        float labelGap = lineHeight;
+        float majorSpacing = MathF.Max(sampleWidth + labelGap, lineHeight * 6f);
+        ulong majorStep = (ulong)TimelineTiming.MajorTickStep(_timelineVisibleTicks, width, majorSpacing, tickRate);
+        ulong minorStep = majorStep % 5 == 0 ? majorStep / 5 : majorStep % 2 == 0 ? majorStep / 2 : majorStep;
+        float minimumMinorSpacing = lineHeight * 0.6f;
+        if (minorStep != majorStep && minorStep / (double)_timelineVisibleTicks * width >= minimumMinorSpacing)
+        {
+            ulong minorStart = firstVisibleTick + (minorStep - firstVisibleTick % minorStep) % minorStep;
+            for (ulong tick = minorStart; tick <= lastVisibleTick; tick += minorStep)
+            {
+                if (tick % majorStep == 0)
+                    continue;
+
+                float x = left + (float)((tick - firstVisibleTick) / (double)_timelineVisibleTicks * width);
+                draw.AddLine(new Vector2(x, bottom - 4f), new Vector2(x, bottom), gridColor);
+            }
+        }
+
+        int decimals = Math.Max(2, (int)Math.Ceiling(Math.Log10(tickRate / (double)majorStep)));
+        ulong majorStart = firstVisibleTick + (majorStep - firstVisibleTick % majorStep) % majorStep;
+        if (majorStart > lastVisibleTick)
+            majorStart = firstVisibleTick + (ulong)_timelineVisibleTicks / 2;
+
+        float previousLabelRight = left - labelGap;
+        for (ulong tick = majorStart; tick <= lastVisibleTick; tick += majorStep)
+        {
+            float x = left + (float)((tick - firstVisibleTick) / (double)_timelineVisibleTicks * width);
+            draw.AddLine(new Vector2(x, top), new Vector2(x, bottom), gridColor);
+            string tickLabel = tick.ToString(CultureInfo.InvariantCulture);
+            string timeLabel = QuantityFormat.Format(tick / (double)tickRate, "s", decimals);
+            float timeWidth = ImGui.CalcTextSize(timeLabel).X;
+            float tickWidth = ImGui.CalcTextSize(tickLabel).X;
+            float labelWidth = MathF.Max(timeWidth, tickWidth);
+            if (labelWidth > width)
                 continue;
 
-            var entry = TimelineLegendEntries[index];
-            x -= labelWidths[index];
-            draw.AddText(new Vector2(x, top), labelColor, entry.Label);
-            x -= swatchGap + swatchWidth;
-            DrawTimelineLegendSwatch(draw, entry.Marker, new Vector2(x, top), swatchSize);
-            x -= entryGap;
+            float labelLeft = Math.Clamp(x - labelWidth * 0.5f, left, left + width - labelWidth);
+            if (labelLeft < previousLabelRight + labelGap)
+                continue;
+
+            float center = labelLeft + labelWidth * 0.5f;
+            draw.AddText(new Vector2(center - timeWidth * 0.5f, bottom + 4f), labelColor, timeLabel);
+            draw.AddText(new Vector2(center - tickWidth * 0.5f, bottom + 4f + lineHeight), labelColor, tickLabel);
+            previousLabelRight = labelLeft + labelWidth;
+        }
+    }
+
+    private const float TimelineLegendSwatchWidth = 12f;
+    private const float TimelineLegendSwatchGap = 4f;
+    private const float TimelineLegendEntryGap = 12f;
+
+    private readonly record struct TimelineLegendEntry(TimelineLegendMarker Marker, string Label, float Width);
+
+    private ReadOnlySpan<TimelineLegendEntry> GetTimelineLegend(bool showRestorable, bool showDivergence)
+    {
+        int count = 0;
+        foreach (var (marker, labelKey) in TimelineLegendEntries)
+        {
+            if (marker == TimelineLegendMarker.Restorable && !showRestorable ||
+                marker == TimelineLegendMarker.Divergence && !showDivergence)
+            {
+                continue;
+            }
+
+            string label = Locale.GetString(labelKey);
+            float width = TimelineLegendSwatchWidth + TimelineLegendSwatchGap + ImGui.CalcTextSize(label).X;
+            _timelineLegend[count++] = new TimelineLegendEntry(marker, label, width);
+        }
+
+        return _timelineLegend.AsSpan(0, count);
+    }
+
+    private static float GetTimelineLegendWidth(ReadOnlySpan<TimelineLegendEntry> legend)
+    {
+        float width = (legend.Length - 1) * TimelineLegendEntryGap;
+        foreach (var entry in legend)
+            width += entry.Width;
+
+        return width;
+    }
+
+    private static int GetTimelineLegendColumns(ReadOnlySpan<TimelineLegendEntry> legend, float width)
+    {
+        float maxWidth = 0f;
+        foreach (var entry in legend)
+            maxWidth = MathF.Max(maxWidth, entry.Width);
+
+        float columnWidth = maxWidth + TimelineLegendEntryGap;
+        return Math.Clamp((int)((width + TimelineLegendEntryGap) / columnWidth), 1, legend.Length);
+    }
+
+    private static float GetTimelineHeaderHeight(
+        string title,
+        ReadOnlySpan<TimelineLegendEntry> legend,
+        float width,
+        float lineHeight)
+    {
+        if (ImGui.CalcTextSize(title).X + TimelineLegendEntryGap + GetTimelineLegendWidth(legend) <= width)
+            return lineHeight + 8f;
+
+        int columns = GetTimelineLegendColumns(legend, width);
+        int rows = (legend.Length + columns - 1) / columns;
+        return lineHeight + 8f + rows * (lineHeight + 3f);
+    }
+
+    private static void DrawTimelineHeader(
+        ImDrawListPtr draw,
+        string title,
+        ReadOnlySpan<TimelineLegendEntry> legend,
+        float left,
+        float right,
+        float top,
+        float lineHeight,
+        uint labelColor)
+    {
+        float available = right - left;
+        draw.AddText(new Vector2(left, top), labelColor, title);
+        float legendWidth = GetTimelineLegendWidth(legend);
+        bool inline = ImGui.CalcTextSize(title).X + TimelineLegendEntryGap + legendWidth <= available;
+        int columns = inline ? legend.Length : GetTimelineLegendColumns(legend, available);
+        var swatchSize = new Vector2(TimelineLegendSwatchWidth, lineHeight);
+        float x = inline ? right - legendWidth : left;
+        float y = inline ? top : top + lineHeight + 3f;
+        for (int index = 0; index < legend.Length; index++)
+        {
+            if (!inline)
+            {
+                x = left + index % columns * (available + TimelineLegendEntryGap) / columns;
+                y = top + (index / columns + 1) * (lineHeight + 3f);
+            }
+
+            var entry = legend[index];
+            DrawTimelineLegendSwatch(draw, entry.Marker, new Vector2(x, y), swatchSize);
+            draw.AddText(new Vector2(x + TimelineLegendSwatchWidth + TimelineLegendSwatchGap, y), labelColor, entry.Label);
+            x += entry.Width + TimelineLegendEntryGap;
         }
     }
 
@@ -1373,35 +1622,16 @@ public partial class SimulationViewer
         }
     }
 
-    private static unsafe bool InputTick(string label, ref long tick, long step, long stepFast)
+    private static bool InputTick(string label, ref long tick)
     {
-        fixed (long* value = &tick)
-            return ImGui.InputScalar(
-                label,
-                ImGuiDataType.S64,
-                (IntPtr)value,
-                (IntPtr)(&step),
-                (IntPtr)(&stepFast));
-    }
+        string text = tick.ToString(CultureInfo.InvariantCulture);
+        if (!ImGui.InputText(label, ref text, 20, ImGuiInputTextFlags.CharsDecimal |
+            ImGuiInputTextFlags.AutoSelectAll | ImGuiInputTextFlags.EnterReturnsTrue) ||
+            !long.TryParse(text, CultureInfo.InvariantCulture, out long value))
+            return false;
 
-    private static unsafe bool SliderTick(string label, ref long tick, long minimum, long maximum)
-    {
-        fixed (long* value = &tick)
-            return ImGui.SliderScalar(
-                label,
-                ImGuiDataType.S64,
-                (IntPtr)value,
-                (IntPtr)(&minimum),
-                (IntPtr)(&maximum));
-    }
-
-    private static long GetTimelineTickStep(long visibleTicks)
-    {
-        double roughStep = Math.Max(1d, visibleTicks / 7d);
-        double magnitude = Math.Pow(10d, Math.Floor(Math.Log10(roughStep)));
-        double normalized = roughStep / magnitude;
-        double step = normalized <= 1d ? 1d : normalized <= 2d ? 2d : normalized <= 5d ? 5d : 10d;
-        return checked((long)(step * magnitude));
+        tick = value;
+        return true;
     }
 
     private void CreateTimelineBranch()

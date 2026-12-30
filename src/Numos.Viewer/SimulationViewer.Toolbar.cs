@@ -97,7 +97,7 @@ public partial class SimulationViewer
             bool inspecting = IsInspecting;
             RenderToolbarFileActions(buttonSize);
             ToolbarSeparator(buttonSize);
-            RenderToolbarRunControls(buttonSize, _simulation != null && !inspecting, runText, pauseText, stepText, runWidth);
+            RenderToolbarRunControls(buttonSize, runText, pauseText, stepText, runWidth);
 
             if (nextStageText != null)
             {
@@ -171,13 +171,13 @@ public partial class SimulationViewer
         ImGui.EndDisabled();
     }
 
-    private void RenderToolbarRunControls(float buttonSize, bool canRun, string runText, string pauseText, string stepText, float runWidth)
+    private void RenderToolbarRunControls(float buttonSize, string runText, string pauseText, string stepText, float runWidth)
     {
         var state = _frame.RunState;
         bool advancing = state == WorkbenchRunState.Busy && _frame.BusyLabel == WorkbenchHost.AdvanceJobLabel;
         bool paused = state == WorkbenchRunState.Paused;
-        canRun &= paused || state == WorkbenchRunState.Running || advancing;
-        ImGui.BeginDisabled(!canRun);
+        bool canRun = paused ? CanStartPlayback : state == WorkbenchRunState.Running || advancing;
+        ImGui.BeginDisabled(_simulation == null || !canRun);
         if (ImGui.Button($"{(paused ? runText : pauseText)}##toolbar-run", new Vector2(runWidth, buttonSize)))
         {
             if (paused)
@@ -187,7 +187,7 @@ public partial class SimulationViewer
         }
 
         ImGui.SameLine();
-        ImGui.BeginDisabled(!paused || IsTimelineNavigationBlocked);
+        ImGui.BeginDisabled(!paused || IsInspecting || IsTimelineNavigationBlocked);
         if (ImGui.Button($"{stepText}##toolbar-step", new Vector2(0f, buttonSize)))
         {
             _host.Step(

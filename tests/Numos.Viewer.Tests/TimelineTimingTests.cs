@@ -25,6 +25,23 @@ public sealed class TimelineTimingTests
         Assert.That(ticks, Is.GreaterThan(int.MaxValue));
     }
 
+    [TestCase(20, 0.5f)]
+    [TestCase(100, 0.1f)]
+    [TestCase(100000, 0.01f)]
+    public void MinimumWindowRespectsBothTickAndTimeLimits(int rate, float seconds)
+    {
+        Assert.That(TimelineTiming.MinimumVisibleSeconds(rate), Is.EqualTo(seconds));
+    }
+
+    [TestCase(9600, 1400f, 960)]
+    [TestCase(9600, 320f, 2880)]
+    [TestCase(10, 1400f, 1)]
+    [TestCase(10, 320f, 3)]
+    public void RulerAdaptsTickSpacingToItsWidth(long ticks, float width, long step)
+    {
+        Assert.That(TimelineTiming.MajorTickStep(ticks, width, 78f, 960), Is.EqualTo(step));
+    }
+
     [TestCase(50, 20, 1)]
     [TestCase(50, 960, 48)]
     [TestCase(1, 20, 1)]

@@ -361,6 +361,105 @@ public sealed class WorkbenchHostTests
         Assert.That(loader.World!.ComputeStateHash(), Is.EqualTo(expected));
     }
 
+    [TestCase(0UL)]
+    [TestCase(3UL)]
+    public void Run_ResumesRecordingAfterTheLastEditsAtTheHeadTick(ulong start)
+    {
+        var session = CreateSession(960);
+        session.Tick(3);
+        session.AddChunk(default, 1);
+        session.ApplyConfigChange(config => config.GlobalTemperature = 310f);
+        string[] operations = DescribeOperations(session);
+        session.SeekTick(start);
+
+        using var host = new WorkbenchHost(session);
+        host.Run();
+        WaitFor(host, () => NextFrame(host) is { TickCount: > 3 } or { RunState: WorkbenchRunState.Paused });
+        var frame = NextFrame(host);
+        host.Pause();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(frame.RunState, Is.EqualTo(WorkbenchRunState.Running));
+            Assert.That(frame.TickCount, Is.GreaterThan(3));
+            Assert.That(frame.Timeline!.IsInspecting, Is.False);
+            Assert.That(Call(host, static s => s.World!.IsRecording), Is.True);
+            Assert.That(Call(host, static s => s.Config!.GlobalTemperature), Is.EqualTo(310f));
+            Assert.That(Call(host, DescribeOperations), Is.EqualTo(operations));
+        });
+    }
+
+    [Test]
+    public void Run_PausesAnImportedReplayAfterTheLastEdit()
+    {
+        using var source = CreateSession(960);
+        source.Tick(3);
+        source.AddChunk(default, 1);
+        var expected = source.World!.ComputeStateHash();
+        string path = source.SaveReplay(Path.Combine(_directory, "imported"));
+        var session = new WorkbenchSession();
+        session.InstallReplay(session.LoadReplay(path));
+
+        using var host = new WorkbenchHost(session);
+        host.Run();
+        WaitFor(host, () => NextFrame(host).RunState == WorkbenchRunState.Paused);
+        var frame = NextFrame(host);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(frame.Timeline!.IsInspecting, Is.True);
+            Assert.That(frame.Timeline.Position, Is.EqualTo(frame.Timeline.Head));
+            Assert.That(Call(host, static s => s.World!.IsRecording), Is.False);
+            Assert.That(Call(host, static s => s.World!.ComputeStateHash()), Is.EqualTo(expected));
+        });
+    }
+
+    [Test]
+    public void Run_LeavesAFailedVerificationVisible()
+    {
+        var session = CreateSession(960);
+        session.Tick(3);
+        session.SeekTick(3);
+        // Bypass the session's edit guard so the checkpoint comparison finds a mismatch at the head.
+        session.World!.Solvers.SetEnabled("thermodynamics", false);
+        session.SeekPosition(session.Timeline!.Head);
+        Assert.That(session.Timeline.IsVerified, Is.False);
+
+        using var host = new WorkbenchHost(session);
+        host.Run();
+        WaitFor(host, () => NextFrame(host).RunState == WorkbenchRunState.Paused);
+        var frame = NextFrame(host);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(frame.Timeline!.IsInspecting, Is.True);
+            Assert.That(frame.Timeline.IsVerified, Is.False);
+            Assert.That(Call(host, static s => s.World!.IsRecording), Is.False);
+            Assert.That(host.Log.Snapshot().Count(entry => entry.Level == WorkbenchLogLevel.Error), Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void Step_StaysInHistoryAtTheLastTick()
+    {
+        var session = CreateSession();
+        session.Tick(3);
+        session.SeekTick(0);
+
+        using var host = new WorkbenchHost(session);
+        var overshoot = StepAndWait(host, 5);
+        var atHead = StepAndWait(host, 1);
+        var frame = NextFrame(host);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overshoot.Value, Is.EqualTo(3));
+            Assert.That(atHead.Value, Is.EqualTo(3));
+            Assert.That(frame.RunState, Is.EqualTo(WorkbenchRunState.Paused));
+            Assert.That(frame.Timeline!.IsInspecting, Is.True);
+        });
+    }
+
     [Test]
     public void Commands_RunBetweenTicksInSubmissionOrder()
     {

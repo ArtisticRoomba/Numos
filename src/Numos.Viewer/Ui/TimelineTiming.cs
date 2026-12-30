@@ -36,6 +36,33 @@ internal static class TimelineTiming
         return (long)Math.Clamp(Math.Round(seconds * tickRate), MinimumVisibleTicks, long.MaxValue / 2);
     }
 
+    internal static float MinimumVisibleSeconds(int tickRate)
+    {
+        return Math.Max(0.01f, MinimumVisibleTicks / (float)tickRate);
+    }
+
+    /// <summary>
+    ///     Spaces major divisions by whole seconds at coarse zoom levels and whole ticks at finer levels.
+    /// </summary>
+    internal static long MajorTickStep(long visibleTicks, float width, float spacing, int tickRate)
+    {
+        double roughTicks = visibleTicks / Math.Max(1d, width / spacing);
+        int unit = roughTicks >= tickRate * 0.5d ? tickRate : 1;
+        double roughStep = Math.Max(1d, roughTicks / unit);
+        double magnitude = Math.Pow(10d, Math.Floor(Math.Log10(roughStep)));
+        double normalized = roughStep / magnitude;
+        double step = normalized switch
+        {
+            <= 1d => 1d,
+            <= 2d => 2d,
+            <= 3d => 3d,
+            <= 5d => 5d,
+            _ => 10d
+        };
+
+        return (long)Math.Min(step * magnitude * unit, long.MaxValue / 2);
+    }
+
     /// <summary>
     ///     Converts a step size to whole ticks at a tick rate.
     /// </summary>

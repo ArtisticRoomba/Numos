@@ -217,7 +217,8 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Moves the timeline to its head without making it writable.
+    ///     Restores the recorded head, including edits after the last tick, and resumes recording on a local timeline.
+    ///     Imported and restored timelines stay read-only until you call <see cref="ContinueBranch" />.
     /// </summary>
     public void ReturnToHead()
     {

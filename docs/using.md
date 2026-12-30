@@ -2552,9 +2552,12 @@ WorkbenchFrame frame = host.Frame;      // the latest published frame
 
 `SubmitJob` queues a long job, such as loading a replay. The host cannot tick or drain commands while it runs. It
 publishes copies of the last frame with `RunState` set to `Busy`, the job's `BusyLabel`, and its `BusyProgress`. A front
-end can then show what it waits for. A step on the live head reports `WorkbenchHost.AdvanceJobLabel` the same way. While
-the timeline inspects history, `Run` plays the recording back in real time and `Step` seeks forward. Both stop at the
-head. A client without a frame loop, such as a script runner, blocks on `WaitForCompletions` until a result is ready.
+end can then show what it waits for. A step on the live head reports `WorkbenchHost.AdvanceJobLabel` the same way.
+A client without a frame loop, such as a script runner, blocks on `WaitForCompletions` until a result is ready.
+
+After a rewind, `Run` plays the recording in real time through the last edit and resumes live simulation at the head.
+On an imported or restored timeline, playback pauses at the head. Call `WorkbenchSession.ContinueBranch` there to
+make the branch writable. During inspection, `Step` seeks forward only as far as the last recorded tick.
 
 A command that throws comes back as a failed `HostResult<T>`, and the host thread keeps running. `ProjectEpoch`
 increases when a project is created, opened, or closed, so a front end knows when to drop its per-project state.

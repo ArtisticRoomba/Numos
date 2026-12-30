@@ -59,6 +59,10 @@ public partial class SimulationViewer
     /// </summary>
     private bool IsInspecting => _frame.Timeline?.IsInspecting == true;
 
+    private bool CanStartPlayback => _frame.Timeline is { } timeline &&
+                                     timeline.IsVerified != false &&
+                                     (!timeline.IsImported || timeline.Position != timeline.Head);
+
     /// <summary>
     ///     Whether the host runs a long job, such as a step of many ticks, a seek, or a replay load.
     /// </summary>

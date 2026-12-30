@@ -306,7 +306,7 @@ public sealed partial class WorkbenchHost : IDisposable
     }
 
     /// <summary>
-    ///     Advances the world with wall-clock time until <see cref="Pause" />.
+    ///     Advances the world with wall-clock time.
     /// </summary>
     /// <remarks>
     ///     <para>
@@ -315,8 +315,9 @@ public sealed partial class WorkbenchHost : IDisposable
     ///         the simulation falls behind and <see cref="WorkbenchFrame.RealtimeFactor" /> drops below 1.
     ///     </para>
     ///     <para>
-    ///         While the timeline inspects history, the host plays the recording back in real time and pauses at the
-    ///         head. Run stops a <see cref="Step" /> in progress. The command runs in submission order.
+    ///         While inspecting history, the host plays the recording up to its head, then resumes live simulation.
+    ///         An imported or restored timeline stays read-only and pauses at the head.
+    ///         <see cref="Run" /> stops a <see cref="Step" /> in progress. The command runs in submission order.
     ///     </para>
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The host has been disposed.</exception>
@@ -614,23 +615,37 @@ public sealed partial class WorkbenchHost : IDisposable
 
     private void RunPlayback(double elapsed)
     {
-        int due = _session.AccumulatePlayback((float)elapsed);
-        if (due == 0)
-            return;
-
         var timeline = _session.Timeline!;
         ulong position = timeline.Position.Tick;
         ulong head = timeline.Head.Tick;
-        if (position >= head)
-        {
-            StopRunning();
-            return;
-        }
-
         long failures = _session.FailureCount;
         try
         {
-            _session.SeekTick(position + Math.Min((ulong)due, head - position));
+            if (position < head && timeline.IsVerified != false)
+            {
+                int due = _session.AccumulatePlayback((float)elapsed);
+                if (due == 0)
+                    return;
+
+                _session.SeekTick(position + Math.Min((ulong)due, head - position));
+            }
+
+            if (timeline.IsVerified == false)
+            {
+                StopRunning();
+                _session.WriteProjectLog(
+                    WorkbenchLogLevel.Error, LogSource,
+                    $"Paused playback at tick {timeline.Position.Tick}. The restored state differs from the checkpoint.");
+                return;
+            }
+
+            if (timeline.Position.Tick == head)
+            {
+                // SeekTick stops before edits recorded after the last tick.
+                _session.ReturnToHead();
+                if (_session.IsInspecting)
+                    StopRunning();
+            }
         }
         catch (Exception exception)
         {
