@@ -109,11 +109,13 @@ checkpoint's rate.
 
 In the Viewer, **Next Stage** pauses after the next scheduled stage completes. From a stage pause, it waits for a
 different stage if more than one is enabled. Every scheduled run still takes place, including repeats of the stage
-where you paused. The caret in the pipeline bar marks the last completed stage. **Full Round** pauses at the next
-run of the same stage. Use **Finish Pipeline** to complete the tick so you can edit the world or save a replay.
+where you paused. The state readout names the stage, and the caret in the pipeline bar marks its position.
+Open the arrow beside **Next Stage** for **Full Round**, which pauses at the next run of the same stage, and
+**Finish Pipeline**, which completes the tick so you can edit the world or save a replay.
 
-While the Viewer shows state from a tick in progress, the replay timeline stays at the last completed tick. The
-stage pause exists only while that tick is running.
+After a stage step, the pipeline bar shows skipped stages as diagonal marks and stages that ran as taller marks.
+Hover over a mark to see the stage's interval and whether it ran, was skipped, or is still due on that tick.
+The toolbar shows the tick in progress during a stage pause. The replay timeline stays at the last completed tick.
 
 ## Recording stores external causes
 

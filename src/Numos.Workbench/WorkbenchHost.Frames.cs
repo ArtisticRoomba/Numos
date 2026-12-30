@@ -26,6 +26,9 @@ public sealed partial class WorkbenchHost
         _solverPipeline = last is { } boundary
             ? new WorkbenchSolverPipelinePosition(
                 boundary.Tick, boundary.StageNames, boundary.CompletedStageIndex, inFlight)
+            {
+                StageScheduled = boundary.CaptureScheduledStages(inFlight)
+            }
             : null;
 
         // Several stages can change mixtures or the next tick's schedule at the same completed tick count.

@@ -66,7 +66,17 @@ public sealed record WorkbenchSolverPipelinePosition(
     long Tick,
     IReadOnlyList<string> StageNames,
     int CompletedStageIndex,
-    bool IsInFlight);
+    bool IsInFlight)
+{
+    /// <summary>
+    ///     Gets the schedule flags in <see cref="StageNames" /> order. A flag is true if the stage ran this tick
+    ///     or is still due at the pause.
+    /// </summary>
+    /// <remarks>
+    ///     The host fills this list when it publishes a frame. A caller-created position defaults to an empty list.
+    /// </remarks>
+    public IReadOnlyList<bool> StageScheduled { get; init; } = [];
+}
 
 /// <summary>
 ///     An immutable view of a <see cref="WorkbenchSession" />, published by <see cref="WorkbenchHost" />.

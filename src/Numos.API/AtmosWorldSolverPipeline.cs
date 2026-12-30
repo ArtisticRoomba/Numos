@@ -1734,6 +1734,7 @@ public sealed class AtmosWorldSolverPipeline
         var stageNames = observer is null
             ? null
             : Array.AsReadOnly(Array.ConvertAll(steps, static step => step.Name));
+        var completedStages = observer is null ? null : new bool[steps.Length];
         for (int index = 0; index < steps.Length; index++)
         {
             var step = steps[index];
@@ -1771,7 +1772,11 @@ public sealed class AtmosWorldSolverPipeline
                     "AtmosTransferBatch.Apply before the stage returns.");
             }
 
-            observer?.Invoke(new AtmosWorldStageBoundary(tick, stageNames!, index));
+            if (observer is not null)
+            {
+                completedStages![index] = true;
+                observer(new AtmosWorldStageBoundary(tick, stageNames!, index, steps, completedStages));
+            }
         }
     }
 
@@ -2229,10 +2234,31 @@ public sealed class AtmosWorldSolverPipeline
     }
 }
 
-internal readonly record struct AtmosWorldStageBoundary(
-    long Tick,
-    IReadOnlyList<string> StageNames,
-    int CompletedStageIndex);
+internal readonly struct AtmosWorldStageBoundary(
+    long tick,
+    IReadOnlyList<string> stageNames,
+    int completedStageIndex,
+    WorldSolverRegistration[] steps,
+    bool[] completedStages)
+{
+    internal long Tick { get; } = tick;
+    internal IReadOnlyList<string> StageNames { get; } = stageNames;
+    internal int CompletedStageIndex { get; } = completedStageIndex;
+
+    // Capture an in-flight schedule before the observer returns because the remaining registrations are live.
+    // After the tick, copy only the recorded executions.
+    internal IReadOnlyList<bool> CaptureScheduledStages(bool inFlight)
+    {
+        var scheduled = (bool[])completedStages.Clone();
+        if (inFlight)
+        {
+            for (int index = CompletedStageIndex + 1; index < steps.Length; index++)
+                scheduled[index] = steps[index].NextDueTick <= Tick;
+        }
+
+        return Array.AsReadOnly(scheduled);
+    }
+}
 
 internal sealed class WorldSolverRegistration
 {

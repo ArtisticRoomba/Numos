@@ -205,7 +205,8 @@ public sealed class WorkbenchHostTests
         host.StepSolverPipeline(WorkbenchSolverStepMode.FullRound);
         var round = WaitForPipelineFrame(host, frame => IsPausedAfter(frame, 144, "vacuum-cleanup"));
         host.StepSolverPipeline(WorkbenchSolverStepMode.FinishPipeline);
-        var finished = WaitForPipelineFrame(host, frame => frame.TickCount == 144 && frame.SolverPipeline?.IsInFlight != true);
+        var finished = WaitForPipelineFrame(host, frame =>
+            frame.TickCount == 144 && frame.SolverPipeline is { IsInFlight: false });
 
         var actual = Call(host, static session => session.World!.ComputeStateHash());
         string[] actualOperations = Call(host, DescribeOperations);
@@ -215,15 +216,30 @@ public sealed class WorkbenchHostTests
         loader.InstallReplay(loader.LoadReplay(path + ".numos"));
         loader.ReturnToHead();
 
+        var eulerPosition = euler.SolverPipeline!;
+        var cleanupPosition = cleanup.SolverPipeline!;
+        var roundPosition = round.SolverPipeline!;
+        var finishedPosition = finished.SolverPipeline!;
+        int thermodynamicsIndex = Array.IndexOf(eulerPosition.StageNames.ToArray(), "thermodynamics");
+        Assert.That(thermodynamicsIndex, Is.GreaterThan(cleanupPosition.CompletedStageIndex));
         Assert.Multiple(() =>
         {
             Assert.That(euler.TickCount, Is.EqualTo(95));
             Assert.That(euler.Timeline!.Head.Tick, Is.EqualTo(95UL));
             Assert.That(euler.Simulations.Single().SnapshotTickCount, Is.EqualTo(96));
+            Assert.That(eulerPosition.StageScheduled, Has.Count.EqualTo(eulerPosition.StageNames.Count));
+            Assert.That(eulerPosition.StageScheduled[eulerPosition.CompletedStageIndex], Is.True);
+            Assert.That(eulerPosition.StageScheduled[cleanupPosition.CompletedStageIndex], Is.True);
+            Assert.That(eulerPosition.StageScheduled[thermodynamicsIndex], Is.True);
             Assert.That(cleanup.TickCount, Is.EqualTo(95));
+            Assert.That(cleanupPosition.StageScheduled[eulerPosition.CompletedStageIndex], Is.True);
+            Assert.That(cleanupPosition.StageScheduled[thermodynamicsIndex], Is.True);
             Assert.That(round.TickCount, Is.EqualTo(143));
             Assert.That(round.Timeline!.Head.Tick, Is.EqualTo(143UL));
+            Assert.That(roundPosition.StageScheduled[thermodynamicsIndex], Is.False);
             Assert.That(finished.Timeline!.Head.Tick, Is.EqualTo(144UL));
+            Assert.That(finishedPosition.StageScheduled, Is.EqualTo(roundPosition.StageScheduled));
+            Assert.That(finishedPosition.StageScheduled[finishedPosition.CompletedStageIndex], Is.True);
             Assert.That(actual, Is.EqualTo(expected));
             Assert.That(actualOperations, Is.EqualTo(expectedOperations));
             Assert.That(loader.World!.ComputeStateHash(), Is.EqualTo(expected));

@@ -37,11 +37,17 @@ public partial class SimulationViewer
         string stepText = $"{Icons.StepForward} {Locale.GetString("step")}";
         float runWidth = Math.Max(ButtonWidth(runText), ButtonWidth(pauseText));
         float filesAndRunWidth = 3f * buttonSize + 3f * gap + ToolbarGroupSpacing + 1f + runWidth + ButtonWidth(stepText);
+        string? nextStageText = _frame.HasProject ? Locale.GetString("toolbar-next-stage") : null;
+        if (nextStageText != null)
+            filesAndRunWidth += ToolbarGroupSpacing + ButtonWidth(nextStageText) + 1f + buttonSize;
 
-        var readouts = MeasureToolbarReadouts();
-        float readoutWidth = ImGui.CalcTextSize(Locale.GetString("common-state-heading")).X + readouts.State +
-                             ImGui.CalcTextSize(Locale.GetString("toolbar-tick")).X + readouts.Tick + readouts.Speed +
-                             2f * gap + ToolbarGroupSpacing;
+        long tick = _frame.SolverPipeline is { IsInFlight: true } pipeline ? pipeline.Tick : _frame.TickCount;
+        string tickText = _frame.HasProject ? tick.ToString(CultureInfo.InvariantCulture) : Locale.GetString("toolbar-no-value");
+        string pausedStateText = GetToolbarPausedStateText();
+        var readouts = MeasureToolbarReadouts(tickText, pausedStateText);
+        float readoutWidth = ImGui.CalcTextSize(Locale.GetString("common-state-heading")).X +
+                             ImGui.CalcTextSize(Locale.GetString("toolbar-tick")).X + readouts.Tick + readouts.Activity +
+                             3f * gap + ToolbarGroupSpacing;
         string? unseenLabel = GetUnseenMessagesLabel(out bool unseenErrors);
         string? unseenText = unseenLabel == null ? null : $"{(unseenErrors ? Icons.CircleX : Icons.TriangleAlert)} {unseenLabel}";
         float rightWidth = 2f * buttonSize + gap + (unseenText == null ? 0f : ButtonWidth(unseenText) + gap);
@@ -49,28 +55,21 @@ public partial class SimulationViewer
         float toolsWidth = VoxelTools.All.Count * (buttonSize + gap) - gap;
         float fieldWidth = ImGui.CalcTextSize("000000.0").X + 2f * style.FramePadding.X;
         float optionsWidth = MeasureToolbarToolOptions(buttonSize, fieldWidth);
-        float toolsAndOptionsWidth = toolsWidth + (optionsWidth > 0f ? ToolbarGroupSpacing + optionsWidth : 0f);
+        float toolsAndOptionsWidth = toolsWidth + (optionsWidth > 0f ? gap + optionsWidth : 0f);
         float headWidth = filesAndRunWidth + ToolbarGroupSpacing + readoutWidth + ToolbarGroupSpacing + rightWidth;
-        bool showPipeline = _frame.HasProject;
-        var pipeline = showPipeline ? MeasureToolbarPipeline(gap) : default;
-        bool separatePipeline = showPipeline && headWidth + ToolbarGroupSpacing + pipeline.Width > available;
-        if (showPipeline && !separatePipeline)
-            headWidth += ToolbarGroupSpacing + pipeline.Width;
-
-        bool separatePipelineTrack = separatePipeline &&
-                                     pipeline.ButtonsWidth + ToolbarGroupSpacing + PipelineTrackWidth + gap + 120f > available;
-        float pipelineReadoutWidth = separatePipeline
-            ? Math.Clamp(available - PipelineTrackWidth - gap -
-                         (separatePipelineTrack ? 0f : pipeline.ButtonsWidth + ToolbarGroupSpacing), 0f, PipelineReadoutMaxWidth)
-            : PipelineReadoutMaxWidth;
-        bool separateReadouts = headWidth > available;
+        float toolsGroupWidth = ToolbarGroupSpacing + 1f + toolsAndOptionsWidth;
+        bool separateReadouts = headWidth + readouts.MinState > available;
         bool separateRight = filesAndRunWidth + ToolbarGroupSpacing + rightWidth > available;
-        bool separateTools = separateReadouts || separatePipeline ||
-                             headWidth + ToolbarGroupSpacing + 1f + toolsAndOptionsWidth > available;
+        bool separateTools = headWidth + readouts.MinState + toolsGroupWidth > available;
         bool separateOptions = separateTools && toolsAndOptionsWidth > available && optionsWidth > 0f;
+        float stateSpace = available - (separateReadouts ? readoutWidth : headWidth);
+        if (!separateTools)
+            stateSpace -= toolsGroupWidth;
+
+        float stateWidth = Math.Clamp(stateSpace, readouts.MinState, readouts.PreferredState);
+        var readoutWidths = (stateWidth, readouts.Tick, readouts.Activity);
         int extraRows = (separateTools ? 1 : 0) + (separateReadouts ? 1 : 0) +
-                        (separateOptions ? 1 : 0) + (separateRight ? 1 : 0) +
-                        (separatePipeline ? 1 : 0) + (separatePipelineTrack ? 1 : 0);
+                        (separateOptions ? 1 : 0) + (separateRight ? 1 : 0);
         float height = buttonSize + ToolbarPadding.Y * 2f + extraRows * (buttonSize + style.ItemSpacing.Y);
 
         const ImGuiWindowFlags flags =
@@ -100,16 +99,16 @@ public partial class SimulationViewer
             ToolbarSeparator(buttonSize);
             RenderToolbarRunControls(buttonSize, _simulation != null && !inspecting, runText, pauseText, stepText, runWidth);
 
-            if (showPipeline && !separatePipeline)
+            if (nextStageText != null)
             {
                 ImGui.SameLine(0f, ToolbarGroupSpacing);
-                RenderToolbarPipeline(buttonSize, pipeline, pipelineReadoutWidth, false);
+                RenderToolbarStageControls(buttonSize, nextStageText);
             }
 
             if (!separateReadouts)
             {
                 ImGui.SameLine(0f, ToolbarGroupSpacing);
-                RenderToolbarReadouts(_frame.HasProject, inspecting, readouts);
+                RenderToolbarReadouts(buttonSize, inspecting, tickText, pausedStateText, readoutWidths);
             }
 
             if (separateTools)
@@ -119,16 +118,13 @@ public partial class SimulationViewer
                 {
                     ImGui.Dummy(new Vector2(0f, buttonSize));
                     ImGui.SameLine(0f, 0f);
-                    RenderToolbarReadouts(_frame.HasProject, inspecting, readouts);
+                    RenderToolbarReadouts(buttonSize, inspecting, tickText, pausedStateText, readoutWidths);
                 }
             }
             else
             {
                 ToolbarSeparator(buttonSize);
             }
-
-            if (separatePipeline)
-                RenderToolbarPipeline(buttonSize, pipeline, pipelineReadoutWidth, separatePipelineTrack);
 
             RenderToolbarTools(buttonSize, fieldWidth, separateOptions);
             if (!separateTools)
@@ -209,22 +205,25 @@ public partial class SimulationViewer
         ImGui.EndDisabled();
     }
 
-    private (float State, float Tick, float Speed) MeasureToolbarReadouts()
+    private (float MinState, float PreferredState, float Tick, float Activity) MeasureToolbarReadouts(
+        string tickText, string pausedStateText)
     {
         float stateWidth = Math.Max(
             ImGui.CalcTextSize(Locale.GetString("common-inspecting-history")).X,
             Math.Max(ImGui.CalcTextSize(Locale.GetString("paused")).X, ImGui.CalcTextSize(Locale.GetString("running")).X));
 
-        foreach (string key in HostJobLabels.LocaleKeys)
+        float jobWidth = HostJobLabels.LocaleKeys.Max(key => ImGui.CalcTextSize(Locale.GetString(key)).X);
+        float preferredStateWidth = Math.Max(
+            ImGui.CalcTextSize(pausedStateText).X, Math.Max(stateWidth, jobWidth + BusyBarSpacing + BusyBarSize.X));
+        float minStateWidth = Math.Max(stateWidth, jobWidth);
+        if (IsBusy && _frame.BusyProgress != null)
         {
-            float busyWidth = ImGui.CalcTextSize(Locale.GetString(key)).X + BusyBarSpacing + BusyBarSize.X;
-            stateWidth = Math.Max(stateWidth, busyWidth);
+            float activeJobWidth = ImGui.CalcTextSize(Locale.GetString(HostJobLabels.GetLocaleKey(_frame.BusyLabel))).X;
+            minStateWidth = Math.Max(minStateWidth, activeJobWidth + BusyBarSpacing + BusyBarSize.X);
         }
 
         var style = ImGui.GetStyle();
-        float tickWidth = ImGui.CalcTextSize("000000000").X;
-        if (_frame.TickCount >= 1_000_000_000)
-            tickWidth = ImGui.CalcTextSize(_frame.TickCount.ToString(CultureInfo.InvariantCulture)).X;
+        float tickWidth = Math.Max(ImGui.CalcTextSize("000000").X, ImGui.CalcTextSize(tickText).X);
 
         float factorWidth = ImGui.CalcTextSize("000.00x").X;
         if (_frame.RealtimeFactor >= 1000d)
@@ -232,23 +231,30 @@ public partial class SimulationViewer
 
         float speedWidth = ImGui.CalcTextSize(Locale.GetString("toolbar-realtime")).X + style.ItemSpacing.X +
                            factorWidth + style.ItemInnerSpacing.X + ImGui.CalcTextSize(Icons.TriangleAlert).X;
-        return (stateWidth, tickWidth, speedWidth);
+        return (minStateWidth, preferredStateWidth, tickWidth, Math.Max(speedWidth, PipelineTrackWidth));
     }
 
-    private void RenderToolbarReadouts(bool hasProject, bool inspecting, (float State, float Tick, float Speed) widths)
+    private void RenderToolbarReadouts(
+        float buttonSize, bool inspecting, string tickText, string pausedStateText,
+        (float State, float Tick, float Activity) widths)
     {
         string noValue = Locale.GetString("toolbar-no-value");
         ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("common-state-heading"));
         ImGui.SameLine();
         float stateX = ImGui.GetCursorPosX();
-        if (!hasProject)
+        if (!_frame.HasProject)
             ImGuiExtensions.TextDisabledUnformatted(noValue);
         else if (IsBusy)
             RenderToolbarBusyState();
         else if (inspecting)
             ImGui.TextUnformatted(Locale.GetString("common-inspecting-history"));
         else if (IsPaused)
-            ImGui.TextUnformatted(Locale.GetString("paused"));
+        {
+            string visible = ImGuiExtensions.Ellipsize(pausedStateText, widths.State);
+            ImGui.TextUnformatted(visible);
+            if (visible != pausedStateText)
+                ImGuiExtensions.ItemTooltip(pausedStateText);
+        }
         else
             ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Running, Locale.GetString("running"));
 
@@ -256,24 +262,31 @@ public partial class SimulationViewer
         ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("toolbar-tick"));
         ImGui.SameLine();
         float tickX = ImGui.GetCursorPosX();
-        if (hasProject)
-            ImGui.TextUnformatted(_frame.TickCount.ToString(CultureInfo.InvariantCulture));
+        if (_frame.HasProject)
+            ImGui.TextUnformatted(tickText);
         else
-            ImGuiExtensions.TextDisabledUnformatted(noValue);
+            ImGuiExtensions.TextDisabledUnformatted(tickText);
 
-        ImGui.SameLine(tickX + widths.Tick);
+        if (IsPipelineInFlight)
+            ImGuiExtensions.ItemTooltip(Locale.GetString("toolbar-tick-in-flight", ("tick", _frame.TickCount)));
 
-        // The speed field only shows while running, but its space is always kept so the tools do not jump.
-        float speedX = ImGui.GetCursorPosX();
+        ImGui.SameLine(tickX + widths.Tick + ImGui.GetStyle().ItemSpacing.X);
+
+        // Speed and stage progress share a slot so the tools stay in place when the simulation pauses.
+        float activityX = ImGui.GetCursorPosX();
         if (_frame.RunState == WorkbenchRunState.Running)
         {
             RenderToolbarRealtimeFactor(noValue);
-            ImGui.SameLine(speedX + widths.Speed);
+            ImGui.SameLine(activityX + widths.Activity);
             ImGui.Dummy(Vector2.Zero);
+        }
+        else if (_frame.HasProject && _frame.RunState == WorkbenchRunState.Paused && !inspecting)
+        {
+            RenderToolbarPipelineTrack(buttonSize, widths.Activity);
         }
         else
         {
-            ImGui.Dummy(new Vector2(widths.Speed, 0f));
+            ImGui.Dummy(new Vector2(widths.Activity, 0f));
         }
     }
 
@@ -401,7 +414,7 @@ public partial class SimulationViewer
         {
             VoxelEditTool.PaintClassification => ImGui.CalcTextSize(Locale.GetString("toolbar-room-id-label")).X +
                 innerGap + fieldWidth + (_voxelClassificationDraft <= 0 ? innerGap + ImGui.CalcTextSize(FormatRoomId(_voxelClassificationDraft)).X : 0f) +
-                ToolbarGroupSpacing + buttonSize + innerGap + ImGui.CalcTextSize(Locale.GetString("push-gas-out")).X,
+                gap + buttonSize + innerGap + ImGui.CalcTextSize(Locale.GetString("push-gas-out")).X,
             VoxelEditTool.PaintGas => (Gases.Count == 0 ? ImGui.CalcTextSize(Locale.GetString("no-gas-registered")).X : fieldWidth * 1.6f) +
                 2f * (fieldWidth + gap + innerGap) + ImGui.CalcTextSize("molK").X,
             VoxelEditTool.PaintFaces => VoxelFacePicker.GetSwatchWidth() + gap +
@@ -430,7 +443,7 @@ public partial class SimulationViewer
 
         var style = ImGui.GetStyle();
         if (!separate)
-            ImGui.SameLine(0f, ToolbarGroupSpacing);
+            ImGui.SameLine();
         ImGui.PushStyleVar(
             ImGuiStyleVar.FramePadding,
             new Vector2(style.FramePadding.X, (buttonSize - ImGui.GetFontSize()) * 0.5f));
@@ -453,7 +466,7 @@ public partial class SimulationViewer
                     ImGuiExtensions.TextDisabledUnformatted(FormatRoomId(_voxelClassificationDraft));
                 }
 
-                ImGui.SameLine(0f, ToolbarGroupSpacing);
+                ImGui.SameLine();
                 changed |= DrawPushGasOutCheckbox("toolbar");
                 break;
             case VoxelEditTool.PaintGas:
