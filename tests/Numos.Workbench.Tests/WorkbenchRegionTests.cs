@@ -247,6 +247,31 @@ public sealed class WorkbenchRegionTests
     }
 
     [Test]
+    public void EditRegion_ReportsAppliedAndSkippedVoxelsPerOperation()
+    {
+        using var session = CreateSession();
+        session.SetSimulationName(session.ActiveSimulationId!.Value, "Chamber A");
+        session.AddChunk(Int3.Zero, 1);
+        session.SetVoxelClassification(session.GetCell(Int3.Zero, 0, 0, 0), VoxelClassification.RoomSolid);
+        session.SetVoxelClassification(session.GetCell(Int3.Zero, 1, 0, 0), VoxelClassification.RoomVoid);
+
+        session.EditRegion(
+            new VoxelBox(Int3.Zero, new Int3(4, 0, 0)),
+            new RegionEdit(Permeability: 0.1f, TemperatureK: 300f, Gases: [new RegionGas(0, 0f)], Velocity: Vector3.UnitX));
+        string message = session.Log.Snapshot()[^1].Message;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(message, Does.Contain("Region (0, 0, 0) to (4, 0, 0) in 'Chamber A'"));
+            Assert.That(message, Does.Contain("Permeability (0.1) applied to 2 voxels. Skipped 2 voxels (solid or void)."));
+            Assert.That(message, Does.Contain("Set temperature to 300 K for 4 voxels."));
+            Assert.That(message, Does.Contain("Gas injection skipped for 4 voxels. All gas amounts were zero."));
+            Assert.That(message, Does.Contain("Velocity skipped for 4 voxels."));
+            Assert.That(message, Does.Contain("Skipped 1 voxel outside chunks."));
+        });
+    }
+
+    [Test]
     public void EditRegion_RecordsOneBoxOperationAndTheMomentumOfEachChunk()
     {
         using var session = CreateSession();

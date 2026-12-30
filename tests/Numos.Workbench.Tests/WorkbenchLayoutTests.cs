@@ -129,8 +129,10 @@ public sealed class WorkbenchLayoutTests
         using var session = CreateSession(NumosLayouts.Euler.Name);
         session.TryApplyTransportPreset(NumosLayouts.Legacy.Name, out _);
 
-        session.ResetSolvers();
+        var reset = session.ResetSolvers();
         Assert.That(StageNames(session), Is.EqualTo(NumosLayouts.Euler.Stages));
+        Assert.That(reset.Message, Does.StartWith("Restored the solver pipeline defaults for 'euler'.")
+            .And.Contain("Removed 'advection'.").And.Contain("Added 'euler-flow'"));
 
         session.ResetSolvers(NumosLayouts.Legacy.Name);
         Assert.That(StageNames(session), Is.EqualTo(NumosLayouts.Legacy.Stages));

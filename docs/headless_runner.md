@@ -45,10 +45,10 @@ A script holds JSON objects only. It has no comments and no multi-line requests.
 The runner writes one line for each log entry:
 
 ```text
-2026-10-23T14:03:11.123 INFO  tick=100 Simulation: Tick 100 (100/400), 0.15 s elapsed.
+2026-10-23T14:03:11.123 INFO  tick=100 branch=main Simulation: Tick 100 (100/400), 0.15 s elapsed.
 ```
 
-The fields are the local timestamp, the level, the world tick (`-` before a project exists), the source, and the
+The fields are the local timestamp, level, world tick (`-` outside a project), branch when applicable, source, and
 message. The levels are `DEBUG`, `INFO`, `WARN`, `ERROR`, and `FATAL`. The log reports project, simulation, replay, and
 topology changes, failures, and tick progress. A region edit writes one summary line, not one line per voxel.
 
@@ -237,7 +237,7 @@ and not rely on the default.
 `maxEntries` (default 200, maximum 5000) caps the reply, and `more` is `true` when entries remain. `minLevel` is
 `debug`, `info`, `warn`, `error`, or `fatal`.
 
-Each entry has `sequence`, `timestamp`, `level`, `tick` (absent before a project exists), `source`, and `message`.
+Each entry has `sequence`, `timestamp`, `level`, `source`, and `message`, with `tick` and `branch` when applicable.
 `latestSequence` is the newest sequence in the log. To follow the log, pass the last `sequence` you saw as
 `afterSequence`. The session keeps the newest 5000 entries.
 

@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.Solvers.Transport;
 
 namespace Numos.Solvers;
 
@@ -14,7 +13,7 @@ namespace Numos.Solvers;
 [AtmosSolver(
     NumosStages.ExplicitThermalTransport,
     RunsPerSecond = NumosStages.ThermalRunsPerSecond,
-    Configurations = [ThermalConfig.ConfigurationKey, GasTransportConfig.ConfigurationKey],
+    Configurations = [ThermalConfig.ConfigurationKey],
     Neighbors = AtmosSolverNeighbors.ExplicitLinks,
     Description = "Heat transport across portals, docks, and other explicit links.")]
 internal sealed partial class ExplicitThermalTransportSolver : IAtmosWorldSolver

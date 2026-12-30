@@ -360,6 +360,13 @@ public partial class SimulationViewer
         DrawEmptyWorkspaceBranding();
 
         ImGui.Spacing();
+        ImGui.Spacing();
+        ImGuiExtensions.TextCentered(Locale.GetString("viewer-description-line-one"));
+        ImGuiExtensions.TextCentered(Locale.GetString("viewer-description-line-two"));
+        ImGui.Spacing();
+        ImGui.Spacing();
+        ImGuiExtensions.TextCentered(Locale.GetString("no-simulation-loaded"), ImGui.TextDisabled);
+        ImGui.Spacing();
 
         string newLabel = $"{Icons.FilePlus} {Locale.GetString("common-new-simulation")}";
         string openLabel = $"{Icons.FolderOpen} {Locale.GetString("open-replay")}";

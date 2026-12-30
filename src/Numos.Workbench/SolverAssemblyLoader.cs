@@ -87,9 +87,14 @@ public sealed record SolverAssemblyLoadReport(
     /// </returns>
     public IReadOnlyList<string> Describe()
     {
-        var lines = new List<string>();
+        return DescribeMessages().Select(static line => line.Text).ToArray();
+    }
+
+    internal IReadOnlyList<(string Text, WorkbenchLogLevel Level)> DescribeMessages()
+    {
+        var lines = new List<(string Text, WorkbenchLogLevel Level)>();
         if (Error != null)
-            lines.Add($"Could not load solvers from '{Path}': {Error}");
+            lines.Add(($"Could not load solvers from '{Path}': {Error}", WorkbenchLogLevel.Error));
 
         int skipped = 0;
         foreach (var result in Assemblies)
@@ -97,13 +102,14 @@ public sealed record SolverAssemblyLoadReport(
             switch (result.Status)
             {
                 case SolverAssemblyStatus.Loaded:
-                    lines.Add($"Loaded {result.AssemblyName} from '{result.Path}': {DescribeRegistrations(result)}.");
+                    lines.Add(($"Loaded {result.AssemblyName} from '{result.Path}'.{DescribeRegistrations(result)}",
+                        WorkbenchLogLevel.Info));
                     break;
                 case SolverAssemblyStatus.AlreadyLoaded:
-                    lines.Add($"{result.AssemblyName} was already loaded: {DescribeRegistrations(result)}.");
+                    lines.Add(($"Already loaded {result.AssemblyName}.{DescribeRegistrations(result)}", WorkbenchLogLevel.Info));
                     break;
                 case SolverAssemblyStatus.Failed:
-                    lines.Add($"Could not load {result.AssemblyName} from '{result.Path}': {result.Message}");
+                    lines.Add(($"Could not load {result.AssemblyName} from '{result.Path}': {result.Message}", WorkbenchLogLevel.Error));
                     break;
                 default:
                     skipped++;
@@ -111,21 +117,24 @@ public sealed record SolverAssemblyLoadReport(
             }
         }
 
-        // A named file that is skipped is already the error line.
         if (skipped > 0 && IsFolder)
-            lines.Add(
+            lines.Add((
                 skipped == 1
                     ? "Skipped 1 file that is not a Numos assembly."
-                    : $"Skipped {skipped} files that are not Numos assemblies.");
+                    : $"Skipped {skipped} files that are not Numos assemblies.",
+                WorkbenchLogLevel.Info));
 
         return lines;
     }
 
     private static string DescribeRegistrations(SolverAssemblyResult result)
     {
-        return $"solvers {List(result.Solvers)}; chunk fields {List(result.ChunkFields)}; components {List(result.Components)}";
+        return DescribeNames("Registered solvers", result.Solvers) +
+               DescribeNames("Found chunk fields", result.ChunkFields) +
+               DescribeNames("Registered components", result.Components);
 
-        static string List(IReadOnlyList<string> names) => names.Count == 0 ? "none" : string.Join(", ", names);
+        static string DescribeNames(string action, IReadOnlyList<string> names) =>
+            names.Count == 0 ? string.Empty : $" {action} {string.Join(", ", names)}.";
     }
 }
 

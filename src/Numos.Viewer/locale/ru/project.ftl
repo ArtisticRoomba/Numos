@@ -17,7 +17,6 @@ close-project-confirmation = Закрыть '{ $projectName }' и утилизи
 close-project = Закрыть Проект
 
 reset-atmosphere-settings-configuration = Очистить Атмосферные Настройки?##configuration
-reset-atmosphere-settings-confirmation = Заменить каждую настройку Атмос Конфигурации на стандартные значения библиотеки? Регистр газов будет сохранён. Операция записана как одно изменение конфигурации.
 reset = Сброс
 read-only-inspection-notice = Только для чтения, пока осматривается тик { $tick }. Используйте Вернуться к Началу или Продолжить Ветку в Таймлайне чтобы редактировать.
 paused = На паузе

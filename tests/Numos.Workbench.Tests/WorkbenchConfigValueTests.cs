@@ -89,6 +89,25 @@ public sealed partial class WorkbenchConfigValueTests
     }
 
     [Test]
+    public void TryApplyConfiguration_LogsTheAppliedValueAndSkipsAnUnchangedCandidate()
+    {
+        using var session = CreateSession();
+        var world = session.World!;
+        string defaultTemperature = WorkbenchStateValues.Format(world.Config.GlobalTemperature);
+        session.SetAtmosConfigMember(nameof(AtmosConfig.GlobalTemperature), "275");
+        int before = session.Log.Snapshot().Length;
+        var candidate = new AtmosConfig(world.Config) { GlobalTemperature = -1f };
+
+        Assert.That(session.TryApplyConfiguration(candidate, out string? error), Is.True, error);
+        Assert.That(session.TryApplyConfiguration(candidate, out error), Is.True, error);
+
+        Assert.That(session.Log.Snapshot().Skip(before).Select(static entry => entry.Message), Is.EqualTo(new[]
+        {
+            $"Changed 'GlobalTemperature' of the atmosphere configuration from 275 Kelvin to {defaultTemperature} Kelvin."
+        }));
+    }
+
+    [Test]
     public void SetAtmosConfigMember_RejectsOutOfRangeAndReadOnlyMembers()
     {
         using var session = CreateSession();
@@ -212,6 +231,7 @@ public sealed partial class WorkbenchConfigValueTests
             c.SolverConfigurations.Add(new WindConfig { Speed = 3f });
         });
 
+        int before = session.Log.Snapshot().Length;
         session.ResetConfiguration();
 
         var fire = session.Config!.SolverConfigurations.OfType<FireConfig>().Single();
@@ -220,6 +240,11 @@ public sealed partial class WorkbenchConfigValueTests
             Assert.That(fire.Spread, Is.EqualTo(0.25f));
             Assert.That(fire.Fuels, Is.EqualTo(new[] { 1, 2 }));
             Assert.That(session.Config.SolverConfigurations.OfType<WindConfig>(), Is.Empty);
+            Assert.That(session.Log.Snapshot().Skip(before).Select(static entry => entry.Message), Is.EqualTo(new[]
+            {
+                $"Changed 'Spread' of solver configuration '{FireKey}' from 0.5 to 0.25.",
+                $"Reset 'Speed' of solver configuration '{WindKey}' from 3 to 1."
+            }));
         });
     }
 
@@ -351,6 +376,7 @@ public sealed partial class WorkbenchConfigValueTests
     {
         using var session = CreateSession();
         int operations = session.Timeline!.Operations.Count;
+        int before = session.Log.Snapshot().Length;
 
         bool changed = session.ApplyConfigEdits(
         [
@@ -375,6 +401,11 @@ public sealed partial class WorkbenchConfigValueTests
 
             Assert.That(session.ApplyConfigEdits([]), Is.False);
             Assert.That(session.Timeline.Operations, Has.Count.EqualTo(operations + 1));
+            string gas = session.Config!.GasRegistry[1].Name;
+            string[] messages = session.Log.Snapshot().Skip(before).Select(static entry => entry.Message).ToArray();
+            Assert.That(messages, Has.Length.EqualTo(3));
+            Assert.That(messages, Does.Contain($"Changed 'Speed' of solver configuration '{WindKey}' from 1 to 4."));
+            Assert.That(messages, Does.Contain($"Added gas component '{GlowKey}' on gas '{gas}' (ID 1) with 'Brightness' = 0.5."));
         });
     }
 

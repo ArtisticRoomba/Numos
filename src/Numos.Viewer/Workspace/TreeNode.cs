@@ -74,6 +74,11 @@ internal readonly record struct TreeNodeId(TreeNodeKind Kind, string Key)
         return new TreeNodeId(TreeNodeKind.SolverStage, "stage/" + name);
     }
 
+    public static TreeNodeId ForSolverConfiguration(string key)
+    {
+        return new TreeNodeId(TreeNodeKind.SolverConfiguration, key);
+    }
+
     public static TreeNodeId ForGas(int gasId)
     {
         return new TreeNodeId(TreeNodeKind.Gas, string.Create(CultureInfo.InvariantCulture, $"gas/{gasId}"));
@@ -152,6 +157,8 @@ internal readonly record struct TreeNodeId(TreeNodeKind Kind, string Key)
                 return Topology;
             case TreeNodeKind.SolverStage:
                 return Solvers;
+            case TreeNodeKind.SolverConfiguration:
+                return AtmosConfiguration;
             case TreeNodeKind.Gas:
                 return Gases;
             case TreeNodeKind.Reaction:

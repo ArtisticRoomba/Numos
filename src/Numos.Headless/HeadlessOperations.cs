@@ -379,6 +379,7 @@ internal sealed partial class HeadlessOperations
                     Timestamp = entry.Timestamp.ToString("yyyy-MM-dd'T'HH:mm:ss.fffzzz", CultureInfo.InvariantCulture),
                     Level = entry.Level.ToString().ToLowerInvariant(),
                     Tick = entry.Tick,
+                    Branch = entry.Branch,
                     Source = entry.Source,
                     Message = entry.Message
                 });
@@ -466,7 +467,7 @@ internal sealed partial class HeadlessOperations
     private CommandExecution ImportGasCatalog(HeadlessRequest request)
     {
         string path = Path.GetFullPath(RequirePath(request));
-        _session.ReplaceGasCatalog(GasCatalogYaml.Load(path));
+        _session.ReplaceGasCatalog(GasCatalogYaml.Load(path), path);
         return Result(new CommandResult { Path = path });
     }
 

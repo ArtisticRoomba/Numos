@@ -37,14 +37,14 @@ public partial class SimulationViewer
             if (_createProjectModalOpen)
                 _createProjectError = DescribeFailure(exception);
             else
-                ShowCatalogFailure(exception);
+                ShowCatalogFailure(Locale.GetString(save ? "catalog-export-picker-failed" : "catalog-import-picker-failed"), exception);
             return null;
         }
     }
 
-    private void ShowCatalogFailure(Exception exception)
+    private void ShowCatalogFailure(string action, Exception exception)
     {
-        WriteException(Locale.GetString("catalog-source"), exception);
+        WriteException(action, exception);
         ShowMessagesPanel();
     }
 
@@ -61,7 +61,7 @@ public partial class SimulationViewer
         }
         catch (Exception exception)
         {
-            ShowCatalogFailure(exception);
+            ShowCatalogFailure(Locale.GetString("catalog-export-failed", ("path", path)), exception);
         }
     }
 
@@ -82,6 +82,7 @@ public partial class SimulationViewer
         {
             _importCatalog = null;
             _catalogError = DescribeFailure(exception);
+            WriteException(Locale.GetString("catalog-import-failed", ("path", path)), exception);
         }
     }
 
@@ -153,7 +154,7 @@ public partial class SimulationViewer
             Send(session =>
             {
                 RequireReactionContext(session, context);
-                session.ReplaceGasCatalog(catalog);
+                session.ReplaceGasCatalog(catalog, path);
                 return session.DefinitionRevision;
             }, result =>
             {
@@ -171,7 +172,7 @@ public partial class SimulationViewer
                     _mixtureFieldGas = 0;
                     _importedRevision = result.Value;
                 }
-            });
+            }, failureAction: Locale.GetString("catalog-import-failed", ("path", path)));
         }
         ImGui.EndDisabled();
         ImGui.SameLine();

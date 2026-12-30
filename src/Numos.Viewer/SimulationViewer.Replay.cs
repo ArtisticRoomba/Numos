@@ -83,6 +83,7 @@ public partial class SimulationViewer
             ImGui.TableNextColumn();
             ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-selected-tick"));
             ImGui.SetNextItemWidth(-1f);
+            ImGui.BeginDisabled(IsTimelineNavigationBlocked);
             if (InputTick("##timeline-selected-tick", ref selectedTick, 1, 10))
             {
                 SeekTimelineTick(
@@ -91,6 +92,8 @@ public partial class SimulationViewer
                         checked((long)timeline.Start.Tick),
                         checked((long)timeline.Head.Tick)));
             }
+
+            ImGui.EndDisabled();
 
             ImGui.TableNextColumn();
             ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-visible-window"));
@@ -196,7 +199,7 @@ public partial class SimulationViewer
     private void DrawTimelineBranchControls(WorkbenchTimelineFrame timeline)
     {
         string selectedName = GetSelectedBranch()?.Name ?? string.Empty;
-        ImGui.BeginDisabled(IsBusy);
+        ImGui.BeginDisabled(IsTimelineNavigationBlocked);
         ImGui.SetNextItemWidth(190f);
         if (ImGui.BeginCombo(Locale.GetString("timeline-selected-branch"), selectedName))
         {
@@ -247,7 +250,12 @@ public partial class SimulationViewer
 
         ImGui.EndDisabled();
         ImGui.EndDisabled();
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("timeline-continue-branch-tooltip"));
+        if (timeline.IsInspecting && !IsTimelineNavigationBlocked)
+        {
+            ImGuiExtensions.QuestionTooltip(Locale.GetString(timeline.CanContinueSelectedBranch
+                ? "timeline-continue-branch-effect"
+                : "timeline-continue-branch-needs-head"));
+        }
     }
 
     private static string FormatForkTick(ReplayBranchInfo branch)
@@ -268,10 +276,10 @@ public partial class SimulationViewer
         bool atStart = timeline.Position.Tick <= timeline.Start.Tick;
         bool atHead = timeline.Position == timeline.Head;
         bool isLive = !timeline.IsInspecting;
-        bool busy = IsBusy;
+        bool navigationBlocked = IsTimelineNavigationBlocked;
         var style = ImGui.GetStyle();
 
-        ImGui.BeginDisabled(atStart || busy);
+        ImGui.BeginDisabled(atStart || navigationBlocked);
         if (ImGui.Button(Locale.GetString("timeline-start-button")))
             SeekTimelineTick(timeline.Start.Tick);
 
@@ -297,9 +305,7 @@ public partial class SimulationViewer
                 PauseHost();
         }
 
-        // Forward is disabled only while live playback is running. A paused live branch, or any inspected position
-        // (including the head, where the step does nothing), can still be single-stepped.
-        ImGui.BeginDisabled(isLive && !IsPaused || busy);
+        ImGui.BeginDisabled(isLive && !IsPaused || navigationBlocked);
         string forwardLabel = Locale.GetString("timeline-forward-button");
         SameLineOrWrap(forwardLabel, style);
         if (ImGui.Button(forwardLabel))
@@ -309,7 +315,7 @@ public partial class SimulationViewer
 
         string headLabel = Locale.GetString("timeline-return-to-head-button");
         SameLineOrWrap(headLabel, style);
-        ImGui.BeginDisabled(isLive || atHead || busy);
+        ImGui.BeginDisabled(isLive || atHead || navigationBlocked);
         if (ImGui.Button(headLabel))
             ReturnTimelineToHead();
 
@@ -404,8 +410,11 @@ public partial class SimulationViewer
             if (ImGui.CollapsingHeader(Locale.GetString("timeline-recorded-data")))
                 ImGuiExtensions.TextWrappedUnformatted(selected.Operation.ToString());
 
+            ImGui.BeginDisabled(IsTimelineNavigationBlocked);
             if (ImGui.Button(Locale.GetString("timeline-inspect-after-operation")))
                 SeekTimelinePosition(selected.Position);
+
+            ImGui.EndDisabled();
         }
     }
 
@@ -934,7 +943,8 @@ public partial class SimulationViewer
                     tooltip += "\n" + Locale.GetString("replay-divergent-checkpoint-tooltip");
 
                 ImGuiExtensions.TooltipUnformatted(tooltip);
-                if (ImGui.IsMouseClicked(ImGuiMouseButton.Left)) checkpointTarget = point.Hash.Position;
+                if (!IsTimelineNavigationBlocked && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+                    checkpointTarget = point.Hash.Position;
             }
         }
 
@@ -1140,10 +1150,10 @@ public partial class SimulationViewer
                         ("forkTick", hoveredBranch.Fork.Tick),
                         ("headTick", hoveredBranch.Head.Tick)) +
                     (hoveredBranch.IsSelected
-                        ? "\n" + Locale.GetString("replay-selected-branch-tooltip")
+                        ? string.Empty
                         : "\n" + Locale.GetString("replay-inspect-branch-tooltip")));
 
-                if (mouse.X >= graphLeft && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+                if (!IsPipelineInteractionBlocked && mouse.X >= graphLeft && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
                 {
                     long tick = GetBranchHistoryTick(hoveredBranch, mouse.X, graphLeft, graphWidth);
                     if (hoveredBranch.IsSelected)
@@ -1348,6 +1358,9 @@ public partial class SimulationViewer
 
     private void ScrubTimelineTo(long tick)
     {
+        if (IsPipelineInteractionBlocked)
+            return;
+
         bool changed = _document.PendingScrubTick != tick;
         _document.PendingScrubTick = tick;
 
@@ -1475,6 +1488,9 @@ public partial class SimulationViewer
         string action,
         bool clearOperation = false)
     {
+        if (IsPipelineInteractionBlocked)
+            return;
+
         PauseHost();
         SendJob(
             label,
@@ -1508,7 +1524,7 @@ public partial class SimulationViewer
     /// </summary>
     private void StepTimelineForward(int count = 1)
     {
-        if (!_frame.HasProject || count < 1)
+        if (!_frame.HasProject || IsTimelineNavigationBlocked || count < 1)
             return;
 
         ulong target = (_frame.Timeline?.Position.Tick ?? 0) + (ulong)count;

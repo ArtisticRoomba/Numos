@@ -49,6 +49,7 @@ public partial class SimulationViewer
     private WorkbenchFrame _frame;
 
     private int _outstandingCommands;
+    private bool _pipelineStepPending;
     private long _projectEpoch;
     private long _voxelDetailsWantedUntil;
     private int? _worldOverviewDrawnFrame;
@@ -63,10 +64,13 @@ public partial class SimulationViewer
     /// </summary>
     private bool IsBusy => _frame.RunState == WorkbenchRunState.Busy;
 
-    /// <summary>
-    ///     Whether editing controls must stay disabled: the timeline inspects history or the host is busy.
-    /// </summary>
-    private bool IsEditingBlocked => IsInspecting || IsBusy;
+    private bool IsPipelineInFlight => _frame.SolverPipeline?.IsInFlight == true;
+
+    private bool IsPipelineInteractionBlocked => IsPipelineInFlight || _pipelineStepPending;
+
+    private bool IsTimelineNavigationBlocked => IsBusy || IsPipelineInteractionBlocked;
+
+    private bool IsEditingBlocked => IsInspecting || IsTimelineNavigationBlocked;
 
     /// <summary>
     ///     Whether the world does not advance in real time. A busy host counts as paused.
@@ -199,10 +203,12 @@ public partial class SimulationViewer
     ///     Runs on the host thread. It must capture only values copied before this call, never viewer fields.
     /// </param>
     /// <param name="onComplete">Runs on the UI thread at the top of a later <see cref="Update" />.</param>
-    private void Send<T>(Func<WorkbenchSession, T> work, Action<HostResult<T>>? onComplete = null)
+    /// <param name="failureAction">The action to log if the command throws before it can log its own failure.</param>
+    private void Send<T>(
+        Func<WorkbenchSession, T> work, Action<HostResult<T>>? onComplete = null, string? failureAction = null)
     {
         _outstandingCommands++;
-        _host.Submit(work, result => CompleteCommand(result, onComplete));
+        _host.SubmitWithFailureAction(work, result => CompleteCommand(result, onComplete), failureAction);
     }
 
     /// <summary>

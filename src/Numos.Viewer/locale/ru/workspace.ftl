@@ -1,3 +1,5 @@
+no-simulation-loaded = Симуляция сейчас не загружена.
+
 simulation-viewer-title = Numos Simulation Viewer
 
 slice-viewport-title = Срез симуляции 2D

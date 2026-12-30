@@ -35,8 +35,8 @@ public sealed record LoadedReplay(
 ///     catalog solvers that <see cref="AtmosSolverCatalog" /> does not contain.
 /// </summary>
 /// <remarks>
-///     The session never loads an assembly to find a solver. Load the assembly that declares each one before you call
-///     <see cref="WorkbenchSession.LoadReplay" />.
+///     Register missing catalog solvers before loading the replay. Host stages require a host that registers the
+///     same stages on the world.
 /// </remarks>
 public sealed class MissingSolversException : InvalidOperationException
 {
@@ -46,12 +46,22 @@ public sealed class MissingSolversException : InvalidOperationException
     /// <param name="path">The replay file.</param>
     /// <param name="missingSolvers">The stage names that the session cannot create, in ordinal order.</param>
     public MissingSolversException(string path, IReadOnlyList<string> missingSolvers)
-        : base(
-            $"The replay '{System.IO.Path.GetFileName(path)}' needs solvers that are not loaded: " +
-            $"{string.Join(", ", missingSolvers)}. Load the assemblies that declare them first.")
+        : this(path, missingSolvers, [])
+    {
+    }
+
+    internal MissingSolversException(
+        string path,
+        IReadOnlyList<string> missingCatalogSolvers,
+        IReadOnlyList<string> hostStages)
+        : base(Describe(path, missingCatalogSolvers, hostStages))
     {
         Path = path;
-        MissingSolvers = missingSolvers;
+        MissingCatalogSolvers = missingCatalogSolvers;
+        HostStages = hostStages;
+        MissingSolvers = hostStages.Count == 0
+            ? missingCatalogSolvers
+            : missingCatalogSolvers.Concat(hostStages).Order(StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>
@@ -64,6 +74,31 @@ public sealed class MissingSolversException : InvalidOperationException
     ///     names of the host stages in the initial checkpoint of the replay, in ordinal order.
     /// </summary>
     public IReadOnlyList<string> MissingSolvers { get; }
+
+    internal IReadOnlyList<string> MissingCatalogSolvers { get; }
+
+    internal IReadOnlyList<string> HostStages { get; }
+
+    private static string Describe(
+        string path,
+        IReadOnlyList<string> missingCatalogSolvers,
+        IReadOnlyList<string> hostStages)
+    {
+        string message = $"Could not load replay '{path}'.";
+        if (missingCatalogSolvers.Count > 0)
+        {
+            message += $" Missing catalog solvers: {string.Join(", ", missingCatalogSolvers)}. " +
+                       "Register these solver assemblies in the build that opens the replay.";
+        }
+
+        if (hostStages.Count > 0)
+        {
+            message += $" Stages supplied by the recording host: {string.Join(", ", hostStages)}. " +
+                       "Open the replay in a host that registers these stages on the world.";
+        }
+
+        return message;
+    }
 }
 
 /// <summary>
@@ -73,12 +108,14 @@ public sealed class MissingSolversException : InvalidOperationException
 public sealed class ReplaySaveJob
 {
     private readonly NumosWorldReplayDocument _document;
+    private readonly string _branchName;
     private readonly bool _overwrite;
 
-    internal ReplaySaveJob(string path, NumosWorldReplayDocument document, bool overwrite)
+    internal ReplaySaveJob(string path, NumosWorldReplayDocument document, string branchName, bool overwrite)
     {
         Path = path;
         _document = document;
+        _branchName = branchName;
         _overwrite = overwrite;
     }
 
@@ -86,6 +123,10 @@ public sealed class ReplaySaveJob
     ///     The full destination path.
     /// </summary>
     public string Path { get; }
+
+    internal string BranchRange =>
+        $"branch '{_branchName}' from tick {_document.Replay.Recording.Start.Tick} " +
+        $"through tick {_document.Replay.Recording.Head.Tick}";
 
     /// <summary>
     ///     Writes the file atomically.
@@ -117,12 +158,13 @@ public sealed partial class WorkbenchSession
         IProgress<AtmosWorldReplayIndexProgress>? progress = null,
         CancellationToken cancellation = default)
     {
-        string fullPath = Path.GetFullPath(path);
-        Log.Write(WorkbenchLogLevel.Info, ReplaySource, $"Loading replay '{fullPath}'.");
+        string fullPath = path;
         long start = Stopwatch.GetTimestamp();
         AtmosWorld? world = null;
         try
         {
+            fullPath = Path.GetFullPath(path);
+            Log.Write(WorkbenchLogLevel.Info, ReplaySource, $"Loading replay '{fullPath}'.");
             var document = NumosReplayFile.Load(fullPath);
             var replay = document.Replay;
             // A host stage can have a name that the catalog holds, and the session has no host to register it.
@@ -131,12 +173,13 @@ public sealed partial class WorkbenchSession
                 .Select(static solver => solver.Name)
                 .ToHashSet(StringComparer.Ordinal);
 
+            string[] requiredHostStages = replay.RequiredSolvers.Where(hostStages.Contains).ToArray();
             string[] missing = replay.RequiredSolvers
-                .Where(name => hostStages.Contains(name) || !AtmosSolverCatalog.TryGet(name, out _))
+                .Where(name => !hostStages.Contains(name) && !AtmosSolverCatalog.TryGet(name, out _))
                 .ToArray();
 
-            if (missing.Length > 0)
-                throw new MissingSolversException(fullPath, missing);
+            if (missing.Length > 0 || requiredHostStages.Length > 0)
+                throw new MissingSolversException(fullPath, missing, requiredHostStages);
 
             var config = new AtmosConfig(replay.InitialCheckpoint.Config);
             // Restore adopts the checkpoint's solver layout, so the world needs no matching transport model.
@@ -144,24 +187,17 @@ public sealed partial class WorkbenchSession
             var timeline = AtmosWorldReplayTimeline.Import(world, replay, null, progress, cancellation);
             var result = new LoadedReplay(fullPath, document, world, config, timeline);
             world = null;
-            string verified = timeline.IsVerified switch
-            {
-                true => "verified",
-                false => "DIVERGENT",
-                null => "unverified"
-            };
-
             Log.Write(
                 WorkbenchLogLevel.Info,
                 ReplaySource,
-                $"Read replay '{Path.GetFileName(fullPath)}': ticks {timeline.Start.Tick} to {timeline.Head.Tick}, " +
-                $"{verified}, {Stopwatch.GetElapsedTime(start).TotalSeconds:F2} s.");
+                $"Verified replay '{fullPath}' from tick {timeline.Start.Tick} through tick {timeline.Head.Tick} " +
+                $"in {Stopwatch.GetElapsedTime(start).TotalSeconds:F2} s.");
 
             return result;
         }
         catch (OperationCanceledException)
         {
-            Log.Write(WorkbenchLogLevel.Warn, ReplaySource, "Replay loading was cancelled.");
+            Log.Write(WorkbenchLogLevel.Warn, ReplaySource, $"Cancelled loading replay '{fullPath}'.");
             throw;
         }
         catch (Exception exception)
@@ -169,7 +205,9 @@ public sealed partial class WorkbenchSession
             Log.Write(
                 WorkbenchLogLevel.Error,
                 ReplaySource,
-                $"Could not load the replay: {exception.Message}",
+                exception is MissingSolversException
+                    ? exception.Message
+                    : $"Could not load replay '{fullPath}'. {exception.Message}",
                 exception.ToString());
 
             throw;
@@ -212,19 +250,22 @@ public sealed partial class WorkbenchSession
                         _simulationNames[id] = normalized;
                 }
             }
-
-            Info($"Loaded and verified replay '{Path.GetFileName(loaded.Path)}'.");
-            if (atHead)
-            {
-                ReturnToHead();
-                ContinueBranch();
-            }
         }
         catch (Exception exception)
         {
-            Failed("Could not install the replay", exception);
+            Failed($"Could not open replay '{loaded.Path}'", exception);
             throw;
         }
+
+        if (atHead)
+        {
+            ReturnToHead();
+            ContinueBranch();
+        }
+
+        ulong tick = loaded.Timeline.Position.Tick;
+        string mode = loaded.Timeline.IsInspecting ? "for inspection" : "ready to continue";
+        WriteProjectLog(WorkbenchLogLevel.Info, ReplaySource, $"Opened replay '{loaded.Path}' at tick {tick} {mode}.");
     }
 
     /// <summary>
@@ -238,32 +279,40 @@ public sealed partial class WorkbenchSession
     /// <returns>A job whose <see cref="ReplaySaveJob.Execute" /> writes the file.</returns>
     public ReplaySaveJob PrepareReplaySave(string path, bool throughCurrentPosition, bool overwrite)
     {
-        return Guard(
-            "Could not prepare the replay for saving",
-            () =>
-            {
-                RequireWorld();
-                string fullPath = ReplayPaths.Normalize(path);
-                var replay = Branches!.CaptureSelectedBranch(throughCurrentPosition);
-                replay.EnsurePortable();
-                var metadata = new NumosReplayMetadata(
-                    ProjectName ?? Path.GetFileNameWithoutExtension(fullPath),
-                    DateTimeOffset.UtcNow,
-                    Host.Name,
-                    Host.Version,
-                    CoreSimBuildInfo.PackageVersion,
-                    CoreSimBuildInfo.GitCommit ?? CoreSimBuildInfo.SourceReference);
+        string fullPath = path;
+        string? branchName = null;
+        ReplaySaveJob? job = null;
+        try
+        {
+            RequireWorld();
+            var branches = Branches!;
+            branchName = branches.SelectedBranchName;
+            fullPath = ReplayPaths.Normalize(path);
+            var replay = branches.CaptureSelectedBranch(throughCurrentPosition);
+            var metadata = new NumosReplayMetadata(
+                ProjectName ?? Path.GetFileNameWithoutExtension(fullPath),
+                DateTimeOffset.UtcNow,
+                Host.Name,
+                Host.Version,
+                CoreSimBuildInfo.PackageVersion,
+                CoreSimBuildInfo.GitCommit ?? CoreSimBuildInfo.SourceReference);
 
-                // The job can run on a worker thread, so it gets a copy and not the map that the session changes.
-                Dictionary<AtmosSimulationId, string>? names = _simulationNames.Count == 0
-                    ? null
-                    : new Dictionary<AtmosSimulationId, string>(_simulationNames);
+            Dictionary<AtmosSimulationId, string>? names = _simulationNames.Count == 0
+                ? null
+                : new Dictionary<AtmosSimulationId, string>(_simulationNames);
 
-                return new ReplaySaveJob(
-                    fullPath,
-                    new NumosWorldReplayDocument(metadata, replay, names),
-                    overwrite);
-            });
+            job = new ReplaySaveJob(fullPath, new NumosWorldReplayDocument(metadata, replay, names), branchName, overwrite);
+            replay.EnsurePortable();
+            return job;
+        }
+        catch (Exception exception)
+        {
+            string target = job != null
+                ? $"a replay of {job.BranchRange}"
+                : branchName != null ? $"a replay of branch '{branchName}'" : "a replay";
+            Failed($"Could not prepare {target} for '{fullPath}'", exception);
+            throw;
+        }
     }
 
     /// <summary>
@@ -276,7 +325,7 @@ public sealed partial class WorkbenchSession
     public string SaveReplay(string path, bool throughCurrentPosition = false, bool overwrite = false)
     {
         var job = PrepareReplaySave(path, throughCurrentPosition, overwrite);
-        WriteReplay(job, throughCurrentPosition);
+        WriteReplay(job, Log);
         return job.Path;
     }
 
@@ -284,23 +333,30 @@ public sealed partial class WorkbenchSession
     ///     Writes a prepared job and logs the result. Safe to call from a worker thread.
     /// </summary>
     /// <param name="job">The job from <see cref="PrepareReplaySave" />.</param>
-    /// <param name="throughCurrentPosition">Only for the log line. Pass the value given to the job.</param>
+    /// <param name="throughCurrentPosition">The job supplies its captured range. This argument has no effect.</param>
     public void WriteReplay(ReplaySaveJob job, bool throughCurrentPosition = false)
     {
+        WriteReplay(job, Log);
+    }
+
+    internal static void WriteReplay(ReplaySaveJob job, WorkbenchLog log)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        string destination = $"replay of {job.BranchRange} to '{job.Path}'";
         try
         {
             job.Execute();
-            Log.Write(
+            log.Write(
                 WorkbenchLogLevel.Info,
                 ReplaySource,
-                $"Saved replay to '{job.Path}' ({(throughCurrentPosition ? "selected branch up to the inspected position" : "full selected branch")}).");
+                $"Saved {destination}.");
         }
         catch (Exception exception)
         {
-            Log.Write(
+            log.Write(
                 WorkbenchLogLevel.Error,
                 ReplaySource,
-                $"Could not save the replay: {exception.Message}",
+                $"Could not save {destination}. {exception.Message}",
                 exception.ToString());
 
             throw;

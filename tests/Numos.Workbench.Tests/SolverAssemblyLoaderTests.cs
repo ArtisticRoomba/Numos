@@ -67,8 +67,8 @@ public sealed class SolverAssemblyLoaderTests
                 Is.EqualTo(
                     new[]
                     {
-                        $"Loaded {AssemblyName} from '{Path.GetFullPath(AssemblyPath)}': solvers {SolverName}; " +
-                        $"chunk fields {ChunkFieldKey}; components {ComponentKey}."
+                        $"Loaded {AssemblyName} from '{Path.GetFullPath(AssemblyPath)}'. Registered solvers {SolverName}. " +
+                        $"Found chunk fields {ChunkFieldKey}. Registered components {ComponentKey}."
                     }));
         });
     }
@@ -88,7 +88,35 @@ public sealed class SolverAssemblyLoaderTests
             Assert.That(result.Components, Is.Empty);
             Assert.That(
                 report.Describe(),
-                Is.EqualTo(new[] { $"{AssemblyName} was already loaded: solvers none; chunk fields none; components none." }));
+                Is.EqualTo(new[] { $"Already loaded {AssemblyName}." }));
+        });
+    }
+
+    [Test]
+    public void DescribeMessages_MarksOnlyTheFailedLoadAsAnError()
+    {
+        var report = new SolverAssemblyLoadReport(
+            Folder,
+            true,
+            null,
+            [
+                _first.Assemblies.Single(),
+                new SolverAssemblyResult(Path.Combine(Folder, "broken.dll"), "broken", SolverAssemblyStatus.Failed,
+                    [], [], [], "Duplicate stage."),
+                new SolverAssemblyResult(Path.Combine(Folder, "dependency.dll"), "dependency", SolverAssemblyStatus.Skipped,
+                    [], [], [], "No module initializer.")
+            ]);
+
+        var messages = report.DescribeMessages();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(report.Succeeded, Is.False);
+            Assert.That(messages.Select(static message => message.Level),
+                Is.EqualTo(new[] { WorkbenchLogLevel.Info, WorkbenchLogLevel.Error, WorkbenchLogLevel.Info }));
+            Assert.That(messages[0].Text, Does.StartWith($"Loaded {AssemblyName}"));
+            Assert.That(messages[1].Text, Does.Contain("Could not load broken").And.Contain("Duplicate stage."));
+            Assert.That(messages[2].Text, Does.StartWith("Skipped 1 file"));
         });
     }
 
@@ -215,7 +243,7 @@ public sealed class SolverAssemblyLoaderTests
     }
 
     [Test]
-    public void LoadReplay_ListsEveryRequiredSolverTheCatalogLacks()
+    public void LoadReplay_ListsAllHostStagesEvenWhenNoCatalogNameMatches()
     {
         const string first = "numos-workbench-tests/host-b";
         const string second = "numos-workbench-tests/host-a";
@@ -240,6 +268,8 @@ public sealed class SolverAssemblyLoaderTests
             Assert.Multiple(() =>
             {
                 Assert.That(exception.MissingSolvers, Is.EqualTo(new[] { second, first }));
+                Assert.That(exception.HostStages, Is.EqualTo(new[] { second, first }));
+                Assert.That(exception.MissingCatalogSolvers, Is.Empty);
                 Assert.That(exception.Path, Is.EqualTo(Path.GetFullPath(path)));
                 Assert.That(exception.Message, Does.Contain($"{second}, {first}"));
                 Assert.That(session.World, Is.Null);
@@ -276,7 +306,14 @@ public sealed class SolverAssemblyLoaderTests
             Assert.That(AtmosSolverCatalog.TryGet(WorkbenchStateSolver.Name, out _), Is.True);
             var exception = Assert.Throws<MissingSolversException>(() => session.LoadReplay(path))!;
 
-            Assert.That(exception.MissingSolvers, Is.EqualTo(new[] { WorkbenchStateSolver.Name }));
+            Assert.Multiple(() =>
+            {
+                Assert.That(exception.MissingSolvers, Is.EqualTo(new[] { WorkbenchStateSolver.Name }));
+                Assert.That(exception.HostStages, Is.EqualTo(new[] { WorkbenchStateSolver.Name }));
+                Assert.That(exception.MissingCatalogSolvers, Is.Empty);
+                Assert.That(exception.Message, Does.Contain("Open the replay in a host that registers these stages"));
+                Assert.That(session.Log.Snapshot()[^1].Message, Is.EqualTo(exception.Message));
+            });
         }
         finally
         {

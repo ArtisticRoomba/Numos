@@ -368,21 +368,14 @@ public partial class SimulationViewer
         ImGui.SetItemDefaultFocus();
     }
 
-    /// <summary>
-    ///     Draws the shared read-only notice while the Timeline is inspecting history.
-    /// </summary>
-    /// <returns>
-    ///     <see langword="true" /> when the caller should disable its editing controls, which is also the case while
-    ///     the host is busy.
-    /// </returns>
     private bool DrawInspectionNotice()
     {
-        if (_frame.Timeline is not { IsInspecting: true } timeline)
-            return IsBusy;
+        if (_frame.Timeline is { IsInspecting: true } timeline)
+            ImGuiExtensions.ReadOnlyNotice(Locale.GetString("read-only-inspection-notice", ("tick", timeline.Position.Tick)));
+        else if (IsPipelineInFlight)
+            ImGuiExtensions.ReadOnlyNotice(Locale.GetString("pipeline-read-only-notice"));
 
-        ImGuiExtensions.ReadOnlyNotice(Locale.GetString("read-only-inspection-notice", ("tick", timeline.Position.Tick)));
-
-        return true;
+        return IsEditingBlocked;
     }
 
     private void SetProjectMessage(string message, bool isError)

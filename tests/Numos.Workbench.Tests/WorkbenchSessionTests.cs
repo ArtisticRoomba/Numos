@@ -232,11 +232,18 @@ public sealed class WorkbenchSessionTests
         var oxygen = session.Config!.GasRegistry[1];
         session.Config.GasRegistry.RemoveAt(1);
         session.ApplyConfigChange(c => c.GasRegistry.Add(oxygen), "restore");
+        int errorsBefore = session.Log.UnseenErrorCount;
 
         Assert.Throws<ConfigurationRejectedException>(() =>
             session.ApplyConfigChange(c => c.GasRegistry.RemoveAt(0), "remove hydrogen"));
 
-        Assert.That(session.Config.GasRegistry.Count, Is.EqualTo(4));
+        Assert.Multiple(() =>
+        {
+            Assert.That(session.Config.GasRegistry.Count, Is.EqualTo(4));
+            Assert.That(session.Log.UnseenErrorCount, Is.EqualTo(errorsBefore + 1));
+            Assert.That(session.Log.Snapshot()[^1].Message, Does.StartWith("Could not remove hydrogen:")
+                .And.Contain("a gas reaction still refers to a gas that would not be registered"));
+        });
     }
 
     /// <summary>
@@ -435,8 +442,43 @@ public sealed class WorkbenchSessionTests
         Assert.That(loader.ProjectName, Is.EqualTo("Test"));
         Assert.That(loader.Simulations, Has.Count.EqualTo(1));
         Assert.That(loader.ActiveSimulationId, Is.Not.Null);
+        Assert.That(
+            loader.Log.Snapshot()[^1].Message,
+            Is.EqualTo($"Opened replay '{path}.numos' at tick 0 for inspection."));
         loader.Timeline!.ReturnToHead();
         Assert.That(loader.World!.ComputeStateHash(), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public async Task WriteReplay_ReportsCapturedBranchAndRangeAfterSelectionChanges()
+    {
+        string path = Path.Combine(_directory, "branch.numos");
+        using var session = CreateSession(false);
+        session.Tick(5);
+        session.SeekTick(2);
+        var branch = session.CreateBranch();
+        session.Tick(5);
+        session.SeekTick(4);
+        var save = session.PrepareReplaySave(path, throughCurrentPosition: true, overwrite: false);
+        session.SelectBranch(0);
+
+        await Task.Run(() => session.WriteReplay(save));
+        Assert.That(
+            session.Log.Snapshot()[^1].Message,
+            Is.EqualTo($"Saved replay of branch '{branch.Name}' from tick 2 through tick 4 to '{path}'."));
+
+        using var opened = new WorkbenchSession();
+        opened.InstallReplay(opened.LoadReplay(path));
+        Assert.That(opened.Log.Snapshot()[^1].Message, Is.EqualTo($"Opened replay '{path}' at tick 2 for inspection."));
+
+        Assert.Throws<IOException>(() => session.WriteReplay(save));
+        var failure = session.Log.Snapshot()[^1];
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure.Level, Is.EqualTo(WorkbenchLogLevel.Error));
+            Assert.That(failure.Message,
+                Does.StartWith($"Could not save replay of branch '{branch.Name}' from tick 2 through tick 4 to '{path}'."));
+        });
     }
 
     [Test]
@@ -445,14 +487,23 @@ public sealed class WorkbenchSessionTests
         using var session = CreateSession();
         session.SetSolverEnabled("thermodynamics", false);
 
-        Assert.That(Preset(session, NumosLayouts.Legacy.Name).Applied, Is.True);
-        Assert.That(Preset(session, NumosLayouts.Legacy.Name).Applied, Is.False);
+        var toLegacy = Preset(session, NumosLayouts.Legacy.Name);
+        var alreadyLegacy = Preset(session, NumosLayouts.Legacy.Name);
         var legacy = session.GetSolverSteps();
-        Assert.That(Preset(session, NumosLayouts.Euler.Name).Applied, Is.True);
+        var toEuler = Preset(session, NumosLayouts.Euler.Name);
         var euler = session.GetSolverSteps();
 
         Assert.Multiple(() =>
         {
+            Assert.That(toLegacy.Applied, Is.True);
+            Assert.That(toLegacy.Message, Does.StartWith("Applied the Legacy transport preset.")
+                .And.Contain("Removed 'euler-flow'.").And.Contain("Added 'advection' at position 1"));
+            Assert.That(toLegacy.Message, Does.Not.Contain("thermodynamics"));
+            Assert.That(alreadyLegacy.Applied, Is.False);
+            Assert.That(alreadyLegacy.Message, Does.Contain("already matches the Legacy transport preset"));
+            Assert.That(toEuler.Applied, Is.True);
+            Assert.That(toEuler.Message, Does.StartWith("Applied the Euler transport preset.")
+                .And.Contain("Removed 'advection'.").And.Contain("Removed 'boundary-flow'.").And.Contain("Added 'euler-flow'"));
             Assert.That(
                 legacy.Select(static step => step.Name),
                 Is.EqualTo(NumosLayouts.Get(AtmosTransportModel.Legacy).Stages));
@@ -480,6 +531,78 @@ public sealed class WorkbenchSessionTests
 
             Assert.That(session.GetSolverSteps(), Is.EqualTo(before));
             Assert.That(session.Log.Snapshot().Last().Level, Is.EqualTo(WorkbenchLogLevel.Error));
+            Assert.That(session.Log.Snapshot().Last().Message, Does.StartWith("Could not apply the requested solver layout"));
+        });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void SolverEdit_ReportsInstalledStageWhenInitializationThrows(bool addOnly)
+    {
+        const string name = "numos-workbench-tests/failing-initialization";
+        AtmosSolverCatalog.Register(new AtmosSolverDescriptor(name, typeof(FailingInitializationSolver),
+            static () => new FailingInitializationSolver()));
+
+        using var session = CreateSession();
+        int operationsBefore = session.Timeline!.Operations.Count;
+        int messagesBefore = session.Log.Snapshot().Length;
+        long revisionBefore = session.DefinitionRevision;
+        var layout = session.GetSolverSteps()
+            .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled, step.Interval))
+            .Append(new AtmosWorldSolverLayoutEntry(name, true, 5))
+            .ToArray();
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+        {
+            if (addOnly)
+                session.AddSolver(name, interval: 5);
+            else
+                session.SetSolverLayout(layout);
+        });
+
+        var messages = session.Log.Snapshot()[messagesBefore..];
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception, Is.SameAs(session.World!.Solvers.Get<FailingInitializationSolver>().Failure));
+            Assert.That(session.GetSolverSteps().Single(step => step.Name == name).Interval, Is.EqualTo(5));
+            Assert.That(session.Timeline.Operations, Has.Count.EqualTo(operationsBefore + 1));
+            Assert.That(session.DefinitionRevision, Is.EqualTo(revisionBefore + 1));
+            Assert.That(messages, Has.Length.EqualTo(1));
+            Assert.That(messages[0].Level, Is.EqualTo(WorkbenchLogLevel.Error));
+            Assert.That(messages[0].Message, Does.Contain($"Added '{name}'").And.Contain("interval 5 ticks")
+                .And.Contain($"Initialization failed for '{name}'"));
+        });
+    }
+
+    private sealed class FailingInitializationSolver : IAtmosWorldSolver
+    {
+        internal InvalidOperationException Failure { get; } = new("Could not initialize solver state.");
+
+        public void OnRestored() => throw Failure;
+
+        public void Solve(AtmosWorldSolverContext context) { }
+    }
+
+    [Test]
+    public void ResetSolvers_WithAHostStage_ReportsTheRecordingBlockAndEnabledStages()
+    {
+        const string hostStage = "numos-workbench-tests/host-stage";
+        using var session = CreateSession();
+        var world = session.World!;
+        world.StopRecording();
+        world.Solvers.Register(hostStage, static _ => { });
+        world.StartRecording();
+        session.SetSolverEnabled(hostStage, false);
+
+        var result = session.ResetSolvers(NumosLayouts.Euler.Name);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Applied, Is.False);
+            Assert.That(result.Level, Is.EqualTo(WorkbenchLogLevel.Warn));
+            Assert.That(result.Message, Does.StartWith("Could not restore the 'euler' layout. " +
+                "Stages added by the host cannot be removed during recording.").And.Contain($"Enabled '{hostStage}'."));
+            Assert.That(session.GetSolverSteps().Single(stage => stage.Name == hostStage).IsEnabled, Is.True);
         });
     }
 
@@ -491,13 +614,18 @@ public sealed class WorkbenchSessionTests
             .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled))
             .ToArray();
 
-        var reordered = current.Reverse().ToArray();
+        var reordered = current.ToArray();
+        (reordered[0], reordered[1]) = (reordered[1], reordered[0]);
+        var unchanged = session.SetSolverLayout(current);
+        var swapped = session.SetSolverLayout(reordered);
+        var repeat = session.SetSolverLayout(reordered);
 
         Assert.Multiple(() =>
         {
-            Assert.That(session.SetSolverLayout(current).Applied, Is.False);
-            Assert.That(session.SetSolverLayout(reordered).Applied, Is.True);
-            Assert.That(session.SetSolverLayout(reordered).Applied, Is.False);
+            Assert.That(unchanged.Applied, Is.False);
+            Assert.That(swapped.Applied, Is.True);
+            Assert.That(swapped.Message, Is.EqualTo($"Reordered '{reordered[0].Name}' to come before '{reordered[1].Name}'."));
+            Assert.That(repeat.Applied, Is.False);
         });
     }
 
@@ -541,7 +669,20 @@ public sealed class WorkbenchSessionTests
         }
 
         using var loader = new WorkbenchSession();
-        loader.InstallReplay(loader.LoadReplay(path + ".numos"), null, true);
+        string fullPath = path + ".numos";
+        loader.InstallReplay(loader.LoadReplay(fullPath), null, true);
+
+        string[] messages = loader.Log.Snapshot()
+            .Where(entry => entry.Source == "Replay")
+            .Select(entry => entry.Message)
+            .ToArray();
+        Assert.That(messages, Has.Length.EqualTo(3));
+        Assert.Multiple(() =>
+        {
+            Assert.That(messages[0], Is.EqualTo($"Loading replay '{fullPath}'."));
+            Assert.That(messages[1], Does.StartWith($"Verified replay '{fullPath}' from tick 0 through tick 5 in "));
+            Assert.That(messages[2], Is.EqualTo($"Opened replay '{fullPath}' at tick 5 ready to continue."));
+        });
 
         loader.Tick(3);
 
@@ -583,16 +724,34 @@ public sealed class WorkbenchSessionTests
             new DockDefinition(
                 new DockEndpoint(first.Id, default, DockFace.PositiveX),
                 new DockEndpoint(second.Id, default, DockFace.NegativeX),
-                0,
-                false,
-                false,
+                2,
+                true,
+                true,
                 ExplicitLinkFlags.GasTransport));
 
+        Assert.That(session.Log.Snapshot()[^1].Message, Does.Contain($"Queued dock {dock.Links.Index + 1}")
+            .And.Contain("+X face of chunk (0, 0, 0) in 'Simulation 1'")
+            .And.Contain("-X face of chunk (0, 0, 0) in 'Shuttle'")
+            .And.Contain("Opening area for gas flow uses the configured default.")
+            .And.Contain("rotation 180°, Flip U, Flip V"));
         session.Tick();
         Assert.That(session.GetLinkSets(), Has.Count.EqualTo(1));
         session.DestroyLinkSet(dock.Links);
+        Assert.That(session.Log.Snapshot()[^1].Message, Is.EqualTo($"Queued removal of dock {dock.Links.Index + 1} for the next tick."));
         session.Tick();
         Assert.That(session.GetLinkSets(), Is.Empty);
+
+        var portal = session.CreatePortal(
+            new AtmosCellRef(first.Id, new AtmosChunkHandle(default), 0),
+            new AtmosCellRef(second.Id, new AtmosChunkHandle(default), 0),
+            ExplicitLinkFlags.GasTransport,
+            areaFraction: 0f);
+        Assert.That(session.Log.Snapshot()[^1].Message,
+            Does.Contain($"Queued portal {portal.Links.Index + 1}")
+                .And.Contain("Opening area for gas flow is 0 of a voxel face. Gas flow is blocked."));
+        session.DestroyLinkSet(portal.Links);
+        Assert.That(session.Log.Snapshot()[^1].Message,
+            Is.EqualTo($"Queued removal of portal {portal.Links.Index + 1} for the next tick."));
 
         Assert.That(session.RemoveSimulation(second.Id), Is.True);
         Assert.That(session.ActiveSimulationId, Is.EqualTo(first.Id));
@@ -714,6 +873,8 @@ public sealed class WorkbenchSessionTests
 
         var disabled = session.SetSolverEnabled("thermodynamics", false);
         var lastAfterDisable = session.Log.Snapshot()[^1];
+        int before = session.GetSolverSteps().Single(static step => step.Name == "thermodynamics").Interval;
+        var interval = session.SetSolverInterval("thermodynamics", 4);
         var missing = session.SetSolverInterval("missing", 4);
         var lastAfterMissing = session.Log.Snapshot()[^1];
 
@@ -722,6 +883,7 @@ public sealed class WorkbenchSessionTests
             Assert.That(disabled.Applied, Is.True);
             Assert.That(disabled.Message, Is.EqualTo(lastAfterDisable.Message));
             Assert.That(disabled.Level, Is.EqualTo(WorkbenchLogLevel.Info));
+            Assert.That(interval.Message, Does.Contain($"from {before} ticks to 4 ticks."));
             Assert.That(missing.Applied, Is.False);
             Assert.That(missing.Message, Is.EqualTo(lastAfterMissing.Message));
             Assert.That(missing.Level, Is.EqualTo(WorkbenchLogLevel.Warn));
@@ -846,6 +1008,7 @@ public sealed class WorkbenchSessionTests
         // Linear reactions come first, so turning reaction 0 into a standard one moves it behind the other linear one.
         int movedId = session.SetReaction(linearId, standard);
         int afterSet = CountConfigOperations(session);
+        string changedReaction = session.Log.Snapshot()[^1].Message;
         session.Tick(2);
         var afterSetReactions = session.GetReactions();
 
@@ -866,6 +1029,9 @@ public sealed class WorkbenchSessionTests
             Assert.That(linearId, Is.EqualTo(0));
             Assert.That(slowId, Is.EqualTo(1));
             Assert.That(movedId, Is.EqualTo(1));
+            Assert.That(changedReaction, Does.Contain("Reaction 0 (now 1).")
+                .And.Contain("Rate law changed from linear to standard.")
+                .And.Contain("Activation energy set to 1000 J/mol."));
             Assert.That(afterAdd, Is.EqualTo(before + 1));
             Assert.That(afterSet, Is.EqualTo(afterAdd + 2));
             Assert.That(afterRemove, Is.EqualTo(afterSet + 1));

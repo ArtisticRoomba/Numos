@@ -122,25 +122,14 @@ public sealed partial class WorkbenchSession
     ///     Simulates one tick on the live head without the per-call work of <see cref="Tick" />.
     /// </summary>
     /// <param name="observe">Whether to sample checkpoints after the tick.</param>
-    /// <remarks>
-    ///     <see cref="WorkbenchHost" /> calls this once per tick, so it allocates nothing. A failure is logged and
-    ///     rethrown.
-    /// </remarks>
-    internal void TickLive(bool observe)
+    /// <param name="afterStage">Runs on the tick thread before it releases the world and simulation locks.</param>
+    internal void TickLive(bool observe, Action<AtmosWorldStageBoundary>? afterStage = null)
     {
         var world = RequireWorld();
         ThrowIfInspecting();
-        try
-        {
-            world.Tick();
-            if (observe)
-                Timeline!.ObserveLiveState();
-        }
-        catch (Exception exception)
-        {
-            Failed("Could not tick the world", exception);
-            throw;
-        }
+        world.TickWithStageObserver(afterStage);
+        if (observe)
+            Timeline!.ObserveLiveState();
     }
 
     /// <summary>
@@ -246,14 +235,13 @@ public sealed partial class WorkbenchSession
             "Could not create the replay branch",
             () =>
             {
-                branch = Branches!.CreateBranchFromCurrentTick();
+                string parent = Branches!.SelectedBranchName;
+                branch = Branches.CreateBranchFromCurrentTick();
                 ForkSimulationNames(branch.Id);
-                Log.Write(
+                WriteProjectLog(
                     WorkbenchLogLevel.Info,
                     ReplaySource,
-                    $"Created {branch.Name} from tick {branch.Fork.Tick}.",
-                    null,
-                    World!.TickCount);
+                    $"Forked '{branch.Name}' from '{parent}' at tick {branch.Fork.Tick}.");
             });
 
         return branch;
@@ -273,12 +261,12 @@ public sealed partial class WorkbenchSession
             {
                 Branches!.SelectBranch(branchId, tick);
 
-                Log.Write(
+                WriteProjectLog(
                     WorkbenchLogLevel.Info,
                     ReplaySource,
-                    $"Selected {Branches.SelectedBranch.Name} on tick {Timeline!.Position.Tick}.",
-                    null,
-                    World!.TickCount);
+                    Timeline!.IsInspecting
+                        ? $"Opened '{Branches.SelectedBranchName}' for inspection at tick {Timeline.Position.Tick}."
+                        : $"'{Branches.SelectedBranchName}' is already active at tick {Timeline.Position.Tick}.");
             });
     }
 

@@ -59,7 +59,7 @@ public partial class SimulationViewer
             if (result == NfdStatus.Cancelled)
                 return;
 
-            if (string.IsNullOrWhiteSpace(path))
+            if (result != NfdStatus.Ok || string.IsNullOrWhiteSpace(path))
             {
                 SetReplayFileError(Locale.GetString("replay-file-open-dialog-select-error"));
                 _requestOpenReplayModal = true;
@@ -77,7 +77,7 @@ public partial class SimulationViewer
         }
         catch (Exception exception)
         {
-            SetReplayFileError(Locale.GetString("replay-file-open-dialog-error"), exception);
+            SetReplayFileError(Locale.GetString("replay-file-open-dialog-select-error"), exception);
             _requestOpenReplayModal = true;
         }
     }
@@ -93,7 +93,7 @@ public partial class SimulationViewer
 
     private void RequestSaveReplay()
     {
-        if (!_frame.HasProject || _frame.Timeline == null) return;
+        if (!_frame.HasProject || _frame.Timeline == null || IsTimelineNavigationBlocked) return;
 
         if (string.IsNullOrWhiteSpace(_replaySavePath))
             _replaySavePath = ReplayPaths.SanitizeName(_frame.ProjectName ?? "simulation") + ReplayExtension;
@@ -118,7 +118,7 @@ public partial class SimulationViewer
             if (result == NfdStatus.Cancelled)
                 return;
 
-            if (string.IsNullOrWhiteSpace(path))
+            if (result != NfdStatus.Ok || string.IsNullOrWhiteSpace(path))
             {
                 SetReplayFileError(Locale.GetString("replay-file-save-dialog-select-error"));
                 _requestSaveReplayModal = true;
@@ -131,7 +131,7 @@ public partial class SimulationViewer
         }
         catch (Exception exception)
         {
-            SetReplayFileError(Locale.GetString("replay-file-open-dialog-error"), exception);
+            SetReplayFileError(Locale.GetString("replay-file-save-dialog-select-error"), exception);
             _requestSaveReplayModal = true;
         }
     }
@@ -220,7 +220,7 @@ public partial class SimulationViewer
             ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Caution, Locale.GetString("replay-file-overwrite-warning"));
 
         DrawReplayFileError();
-        ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_replaySavePath) || IsReplaySaving() || IsBusy);
+        ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_replaySavePath) || IsReplaySaving() || IsTimelineNavigationBlocked);
         if (ImGui.Button(
                 overwrite ? Locale.GetString("replay-file-overwrite-button") : Locale.GetString("replay-file-save-button"),
                 new Vector2(120f, 0f)))
@@ -293,7 +293,6 @@ public partial class SimulationViewer
         var cancellation = _replayFileCancellation.Token;
         _replayFileError = null;
         _replayLoadPending = true;
-        string fullPath = Path.GetFullPath(path);
         PauseHost();
         SendJob<Exception?>(
             HostJobLabels.LoadReplay,
@@ -305,7 +304,7 @@ public partial class SimulationViewer
                 LoadedReplay loaded;
                 try
                 {
-                    loaded = session.LoadReplay(fullPath, progress, cancellation);
+                    loaded = session.LoadReplay(path, progress, cancellation);
                 }
                 catch (Exception exception)
                 {
@@ -340,11 +339,7 @@ public partial class SimulationViewer
                 _replayFileError = Locale.GetString("replay-file-loading-cancelled-error");
                 break;
             case MissingSolversException missing:
-                string solvers = string.Join(", ", missing.MissingSolvers);
-                _replayFileError = _solverLoader.IsSupported
-                    ? Locale.GetString("replay-file-missing-solvers-error", ("solvers", solvers))
-                    : Locale.GetString("replay-file-missing-solvers-unavailable-error", ("solvers", solvers));
-
+                _replayFileError = DescribeMissingReplaySolvers(missing);
                 _requestOpenReplayModal = true;
                 break;
             case var exception:
@@ -354,6 +349,22 @@ public partial class SimulationViewer
         }
 
         RequestNextFrame();
+    }
+
+    private string DescribeMissingReplaySolvers(MissingSolversException missing)
+    {
+        string solvers = string.Join(", ", missing.MissingCatalogSolvers);
+        if (missing.HostStages.Count == 0)
+        {
+            return Locale.GetString(
+                _solverLoader.IsSupported ? "replay-file-missing-solvers-error" : "replay-file-missing-solvers-unavailable-error",
+                ("solvers", solvers));
+        }
+
+        string stages = string.Join(", ", missing.HostStages);
+        return missing.MissingCatalogSolvers.Count == 0
+            ? Locale.GetString("replay-file-host-stages-error", ("stages", stages))
+            : Locale.GetString("replay-file-host-and-catalog-stages-error", ("stages", stages), ("solvers", solvers));
     }
 
     /// <summary>
@@ -382,35 +393,8 @@ public partial class SimulationViewer
                 }
 
                 var job = result.Value!;
-                _replaySaveTask = Task.Run(() => WriteReplay(job, throughCurrentPosition, log));
+                _replaySaveTask = Task.Run(() => WorkbenchSession.WriteReplay(job, log));
             });
-    }
-
-    /// <summary>
-    ///     Writes a captured replay and logs the result. It runs on a worker thread and touches only the job and the
-    ///     thread-safe log.
-    /// </summary>
-    private static void WriteReplay(ReplaySaveJob job, bool throughCurrentPosition, WorkbenchLog log)
-    {
-        try
-        {
-            job.Execute();
-            string range = throughCurrentPosition
-                ? "selected branch up to the inspected position"
-                : "full selected branch";
-
-            log.Write(WorkbenchLogLevel.Info, "Replay", $"Saved replay to '{job.Path}' ({range}).");
-        }
-        catch (Exception exception)
-        {
-            log.Write(
-                WorkbenchLogLevel.Error,
-                "Replay",
-                $"Could not save the replay: {exception.Message}",
-                exception.ToString());
-
-            throw;
-        }
     }
 
     private void UpdateReplayFileOperations()

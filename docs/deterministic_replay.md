@@ -105,6 +105,16 @@ The tick rate is fixed when the world is created, so tick `N` is always at `N / 
 the rate, and a restore adopts it. `AtmosWorldReplayTimeline.TimeAt(tick)` applies the same division with the start
 checkpoint's rate.
 
+### Inspect a tick between solver stages
+
+In the Viewer, **Next Stage** pauses after the next scheduled stage completes. From a stage pause, it waits for a
+different stage if more than one is enabled. Every scheduled run still takes place, including repeats of the stage
+where you paused. The caret in the pipeline bar marks the last completed stage. **Full Round** pauses at the next
+run of the same stage. Use **Finish Pipeline** to complete the tick so you can edit the world or save a replay.
+
+While the Viewer shows state from a tick in progress, the replay timeline stays at the last completed tick. The
+stage pause exists only while that tick is running.
+
 ## Recording stores external causes
 
 The recorder sees synchronous mutations made through the supported world and simulation API while the solver is

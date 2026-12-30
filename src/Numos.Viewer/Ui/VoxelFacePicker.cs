@@ -545,7 +545,8 @@ internal static class VoxelFacePicker
             if (active)
                 ImGui.PopStyleColor();
 
-            ImGuiExtensions.ItemTooltip(GetModeTooltip(modes[index]));
+            if (modes[index] == BlockedFacesEditMode.Set)
+                ImGuiExtensions.ItemTooltip(Locale.GetString("faces-mode-set-tooltip"));
         }
 
         ImGui.PopStyleVar();
@@ -560,16 +561,6 @@ internal static class VoxelFacePicker
             BlockedFacesEditMode.Block => Locale.GetString("faces-mode-block"),
             BlockedFacesEditMode.Unblock => Locale.GetString("faces-mode-unblock"),
             _ => Locale.GetString("faces-mode-set")
-        };
-    }
-
-    private static string GetModeTooltip(BlockedFacesEditMode mode)
-    {
-        return mode switch
-        {
-            BlockedFacesEditMode.Block => Locale.GetString("faces-mode-block-tooltip"),
-            BlockedFacesEditMode.Unblock => Locale.GetString("faces-mode-unblock-tooltip"),
-            _ => Locale.GetString("faces-mode-set-tooltip")
         };
     }
 

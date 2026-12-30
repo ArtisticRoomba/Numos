@@ -1487,14 +1487,36 @@ public sealed partial class AtmosWorld : IDisposable
     [PublicAPI]
     public void Tick()
     {
+        TickWithStageObserver(null);
+    }
+
+    // The observer runs on the tick thread with all gates held. It can take detached snapshots, but any
+    // mutation here would go unrecorded because replay only runs the stages.
+    internal void TickWithStageObserver(Action<AtmosWorldStageBoundary>? observer)
+    {
         lock (Gate)
         {
             ThrowIfDisposed();
             ThrowIfTickExecuting("tick the world recursively");
             ThrowIfRunningSolverCommand("tick the world");
             ThrowIfDeliveringEvents("tick the world");
-            TickCore();
+            TickCore(observer: observer);
             DeliverTickEvents();
+        }
+    }
+
+    internal bool HasScheduledSolverStage(string? stageName)
+    {
+        lock (Gate)
+        {
+            ThrowIfDisposed();
+            foreach (var step in Solvers.EnabledSteps)
+            {
+                if (stageName is null || string.Equals(step.Name, stageName, StringComparison.Ordinal))
+                    return true;
+            }
+
+            return false;
         }
     }
 
@@ -1794,11 +1816,15 @@ public sealed partial class AtmosWorld : IDisposable
     ///     <see cref="Update" /> updates it before event handlers run. If the last tick has no events, it updates
     ///     the baseline after that tick.
     /// </param>
-    private void TickCore(bool recordEdits = true, bool refreshHashes = true)
+    /// <param name="observer">Receives each completed stage before the world publishes the tick.</param>
+    private void TickCore(
+        bool recordEdits = true,
+        bool refreshHashes = true,
+        Action<AtmosWorldStageBoundary>? observer = null)
     {
         try
         {
-            RunTick(recordEdits, refreshHashes);
+            RunTick(recordEdits, refreshHashes, observer);
         }
         catch
         {
@@ -1827,7 +1853,7 @@ public sealed partial class AtmosWorld : IDisposable
         Events.Deliver(TickCount, _isReplayingWorld);
     }
 
-    private void RunTick(bool recordEdits, bool refreshHashes)
+    private void RunTick(bool recordEdits, bool refreshHashes, Action<AtmosWorldStageBoundary>? observer)
     {
         // Before anything in the tick can read solver state, so replay applies the edit at the same point.
         if (recordEdits)
@@ -1905,7 +1931,7 @@ public sealed partial class AtmosWorld : IDisposable
 
                 solverScope = new AtmosSolverTickScope(
                     this, _participatingSimulations, ParticipatingSimulations, contexts, _config, tick);
-                Solvers.Execute(worldSteps, solverScope);
+                Solvers.Execute(worldSteps, solverScope, observer);
 
                 if (_pendingConfig != null)
                 {

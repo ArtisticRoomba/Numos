@@ -234,7 +234,7 @@ public partial class SimulationViewer
             // The scrolling table is its own child window, so the panel's wrap position does not reach in here.
             ImGui.TableSetColumnIndex(4);
             ImGui.PushTextWrapPos(0f);
-            ImGui.TextUnformatted(entry.Message);
+            ImGui.TextUnformatted(FormatMessageBody(entry));
             if (!string.IsNullOrWhiteSpace(entry.Details))
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.SecondaryText);
@@ -259,6 +259,7 @@ public partial class SimulationViewer
         return string.IsNullOrWhiteSpace(_messageFilter) ||
                entry.Source.Contains(_messageFilter, StringComparison.OrdinalIgnoreCase) ||
                entry.Message.Contains(_messageFilter, StringComparison.OrdinalIgnoreCase) ||
+               (entry.Branch?.Contains(_messageFilter, StringComparison.OrdinalIgnoreCase) ?? false) ||
                (entry.Details?.Contains(_messageFilter, StringComparison.OrdinalIgnoreCase) ?? false);
     }
 
@@ -275,10 +276,14 @@ public partial class SimulationViewer
         return text.ToString();
     }
 
-    private static string FormatMessage(WorkbenchLogEntry entry)
+    internal static string FormatMessage(WorkbenchLogEntry entry)
     {
-        return $"{entry.Timestamp:HH:mm:ss.fff} [{GetMessageLevelLabel(entry.Level),-7}] [{entry.Source}] {entry.Message}";
+        string tick = entry.Tick is { } value ? $" tick={value.ToString(CultureInfo.InvariantCulture)}" : string.Empty;
+        return $"{entry.Timestamp:HH:mm:ss.fff}{tick} [{GetMessageLevelLabel(entry.Level),-7}] [{entry.Source}] {FormatMessageBody(entry)}";
     }
+
+    private static string FormatMessageBody(WorkbenchLogEntry entry) =>
+        entry.Branch == null ? entry.Message : $"[{entry.Branch}] {entry.Message}";
 
     private static string GetMessageLevelLabel(WorkbenchLogLevel level)
     {

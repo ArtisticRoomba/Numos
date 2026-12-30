@@ -83,7 +83,7 @@ internal sealed class ProjectDocument : IDisposable
     public AtmosSimulationId? ActiveSimulationId;
     public FeedbackMessage? ChunkFeedback;
     public AtmosChunkHandle? ChunkPendingRemoval;
-    public FeedbackMessage? ConfigurationFeedback;
+    public readonly Dictionary<TreeNodeId, (string? Member, FeedbackMessage Message)> ConfigurationFeedback = [];
 
     /// <summary>
     ///     A form Properties should open, scroll to, and focus the next time it draws the selected node.
@@ -272,7 +272,7 @@ internal sealed class ProjectDocument : IDisposable
     public FeedbackMessage? ReactionFeedback;
 
     public AtmosSimulationId? SimulationPendingRemoval;
-    public FeedbackMessage? SolverFeedback;
+    public (string? Stage, string Message, ValueState State)? SolverFeedback;
 
     /// <summary>
     ///     Tick reached by the last Step press. Cleared by Run and by anything else that moves the world away from that

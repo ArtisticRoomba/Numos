@@ -314,7 +314,7 @@ public partial class SimulationViewer
         switch (node.Id.Kind)
         {
             case TreeNodeKind.Project:
-                if (ImGui.MenuItem(Locale.GetString("save-replay"), null, false, !IsBusy && !IsReplaySaving()))
+                if (ImGui.MenuItem(Locale.GetString("save-replay"), null, false, !IsTimelineNavigationBlocked && !IsReplaySaving()))
                     RequestSaveReplay();
 
                 if (ImGui.MenuItem(Locale.GetString("tree-menu-close-project"), null, false, !IsBusy))
@@ -395,28 +395,26 @@ public partial class SimulationViewer
 
                 break;
             case TreeNodeKind.Timeline:
-                // Branching and returning to the head are how a person leaves an inspected tick, so only a busy host
-                // blocks them, as in the Timeline pane.
-                if (ImGui.MenuItem(Locale.GetString("timeline-branch-from-tick"), null, false, !IsBusy))
+                if (ImGui.MenuItem(Locale.GetString("timeline-branch-from-tick"), null, false, !IsTimelineNavigationBlocked))
                     CreateTimelineBranch();
 
                 if (ImGui.MenuItem(
                         Locale.GetString("timeline-return-to-head-button"),
                         null,
                         false,
-                        !IsBusy && IsInspecting))
+                        !IsTimelineNavigationBlocked && IsInspecting))
                     ReturnTimelineToHead();
 
                 break;
             case TreeNodeKind.Branch:
                 bool current = node.BranchId == _frame.Timeline?.SelectedBranchId;
-                if (ImGui.MenuItem(Locale.GetString("properties-switch-branch"), null, false, !IsBusy && !current) &&
+                if (ImGui.MenuItem(Locale.GetString("properties-switch-branch"), null, false, !IsTimelineNavigationBlocked && !current) &&
                     node.BranchId is { } branchId)
                     SelectTimelineBranch(branchId);
 
                 break;
             case TreeNodeKind.Checkpoint:
-                if (ImGui.MenuItem(Locale.GetString("properties-seek-checkpoint"), null, false, !IsBusy) &&
+                if (ImGui.MenuItem(Locale.GetString("properties-seek-checkpoint"), null, false, !IsTimelineNavigationBlocked) &&
                     node.Position is { } position)
                     SeekTimelinePosition(position);
 
@@ -545,15 +543,15 @@ public partial class SimulationViewer
                 null,
                 false,
                 !blocked))
-            RunSolverEdit(session => session.SetSolverEnabled(name, enable));
+            RunSolverEdit(session => session.SetSolverEnabled(name, enable), name);
 
         if (ImGui.MenuItem(Locale.GetString("move-up"), null, false, !blocked && index > 0) &&
             SolverPipelineEditor.MoveUp(steps, index) is { } up)
-            RunSolverEdit(session => session.SetSolverLayout(up));
+            RunSolverEdit(session => session.SetSolverLayout(up), name);
 
         if (ImGui.MenuItem(Locale.GetString("move-down"), null, false, !blocked && index < steps.Count - 1) &&
             SolverPipelineEditor.MoveDown(steps, index) is { } down)
-            RunSolverEdit(session => session.SetSolverLayout(down));
+            RunSolverEdit(session => session.SetSolverLayout(down), name);
     }
 
     /// <summary>

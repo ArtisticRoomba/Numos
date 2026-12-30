@@ -1,3 +1,6 @@
+using System.Globalization;
+using Numos.CoreSim;
+
 namespace Numos.Workbench;
 
 public sealed partial class WorkbenchSession
@@ -37,7 +40,8 @@ public sealed partial class WorkbenchSession
                 return definition;
             });
 
-        Info($"Added {definition.Kind.ToString().ToLowerInvariant()} reaction {reactionId}.");
+        Info($"Added {definition.Kind.ToString().ToLowerInvariant()} reaction {reactionId} " +
+             $"({ReactionDefinitions.FormatEquation(definition, RequireConfig().GasRegistry.ToArray())}).");
         return reactionId;
     }
 
@@ -57,19 +61,23 @@ public sealed partial class WorkbenchSession
     public int SetReaction(int reactionId, ReactionDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        ReactionDefinition before = null!;
         int newId = EditReactions(
             $"update reaction {reactionId}",
             definition,
             reactions =>
             {
                 RequireReactionId(reactionId, reactions.Count);
+                before = reactions[reactionId];
                 reactions[reactionId] = definition;
                 return definition;
             });
 
-        Info(newId == reactionId
-            ? $"Updated reaction {reactionId}."
-            : $"Updated reaction {reactionId}. Its id is now {newId}.");
+        var gases = RequireConfig().GasRegistry.ToArray();
+        var after = GetReactions()[newId];
+        string changes = DescribeReactionChanges(before, after, gases, gases);
+        string identity = newId == reactionId ? $"Reaction {reactionId}" : $"Reaction {reactionId} (now {newId})";
+        Info(changes.Length == 0 ? $"{identity} already matches the requested definition." : $"{identity}. {changes}");
 
         return newId;
     }
@@ -83,17 +91,81 @@ public sealed partial class WorkbenchSession
     /// <exception cref="ConfigurationRejectedException">The world rejected the new reactions.</exception>
     public void RemoveReaction(int reactionId)
     {
+        ReactionDefinition removed = null!;
         EditReactions(
             $"remove reaction {reactionId}",
             null,
             reactions =>
             {
                 RequireReactionId(reactionId, reactions.Count);
+                removed = reactions[reactionId];
                 reactions.RemoveAt(reactionId);
                 return null;
             });
 
-        Info($"Removed reaction {reactionId}.");
+        Info($"Removed reaction {reactionId} ({ReactionDefinitions.FormatEquation(removed, RequireConfig().GasRegistry.ToArray())}).");
+    }
+
+    private static string DescribeReactionChanges(
+        ReactionDefinition before, ReactionDefinition after,
+        IReadOnlyList<GasProperties> oldGases, IReadOnlyList<GasProperties> newGases)
+    {
+        var changes = new List<string>();
+        AddChange("Equation", ReactionDefinitions.FormatEquation(before, oldGases), ReactionDefinitions.FormatEquation(after, newGases));
+        AddChange("Energy balance", Number(before.EnergyBalance, " J/mol"), Number(after.EnergyBalance, " J/mol"));
+        if (before.RequiresIgnition != after.RequiresIgnition)
+            changes.Add(after.RequiresIgnition ? "Enabled the ignition requirement." : "Removed the ignition requirement.");
+
+        if (before.Kind != after.Kind)
+            changes.Add($"Rate law changed from {before.Kind.ToString().ToLowerInvariant()} to {after.Kind.ToString().ToLowerInvariant()}.");
+
+        if (after.Kind == ReactionKind.Standard)
+        {
+            bool hadStandardRate = before.Kind == ReactionKind.Standard;
+            AddChange("Arrhenius factor", hadStandardRate ? Number(before.ArrheniusFactor) : null, Number(after.ArrheniusFactor));
+            AddChange("Activation energy", hadStandardRate ? Number(before.ActivationEnergy, " J/mol") : null,
+                Number(after.ActivationEnergy, " J/mol"));
+            AddChange("Rate exponents", hadStandardRate ? Exponents(before.Exponents, oldGases) : null,
+                Exponents(after.Exponents, newGases));
+        }
+        else
+        {
+            bool hadLinearRate = before.Kind == ReactionKind.Linear;
+            AddChange("Low temperature rate", hadLinearRate ? RatePoint(before.LowTemperature, before.LowSpeed, before.LowStrict) : null,
+                RatePoint(after.LowTemperature, after.LowSpeed, after.LowStrict));
+            AddChange("High temperature rate", hadLinearRate ? RatePoint(before.HighTemperature, before.HighSpeed, before.HighStrict) : null,
+                RatePoint(after.HighTemperature, after.HighSpeed, after.HighStrict));
+            AddChange("Speed factors", hadLinearRate ? SpeedFactors(before.SpeedFactors, oldGases) : null,
+                SpeedFactors(after.SpeedFactors, newGases));
+        }
+
+        return string.Join(" ", changes);
+
+        void AddChange(string label, string? oldValue, string newValue)
+        {
+            if (oldValue == null)
+                changes.Add($"{label} set to {newValue}.");
+            else if (oldValue != newValue)
+                changes.Add($"{label} changed from {oldValue} to {newValue}.");
+        }
+
+        static string Exponents(IReadOnlyList<ReactionGasAmount> exponents, IReadOnlyList<GasProperties> gases) => exponents.Count == 0
+            ? "none"
+            : string.Join(", ", exponents.Select(exponent => $"{gases[exponent.GasId].Name} {Number(exponent.Value)}"));
+
+        static string SpeedFactors(IReadOnlyList<ReactionSpeedFactor> factors, IReadOnlyList<GasProperties> gases) => factors.Count == 0
+            ? "none"
+            : string.Join(", ", factors.Select(factor =>
+                $"{gases[factor.GasId].Name} ({FactorPoint(factor.LowBound, factor.LowFactor, factor.LowStrict)} to " +
+                $"{FactorPoint(factor.HighBound, factor.HighFactor, factor.HighStrict)})"));
+
+        static string RatePoint(float temperature, float rate, bool strict) =>
+            $"{Number(rate, " mol/(m³·s)")} at {Number(temperature, " K")}{(strict ? " (strict)" : "")}";
+
+        static string FactorPoint(float bound, float factor, bool strict) =>
+            $"{Number(factor)} at {Number(bound, " mol/m³")}{(strict ? " (strict)" : "")}";
+
+        static string Number(float value, string unit = "") => value.ToString("G", CultureInfo.InvariantCulture) + unit;
     }
 
     /// <summary>
@@ -110,7 +182,7 @@ public sealed partial class WorkbenchSession
             if (definition != null &&
                 ReactionDefinitions.Validate(definition, config.GasRegistry.Count) is { } error)
             {
-                throw new ArgumentException($"Could not {action}: {error}", nameof(definition));
+                throw new ArgumentException(error, nameof(definition));
             }
 
             var reactions = ReactionDefinitions.FromConfig(config).ToList();
@@ -129,7 +201,7 @@ public sealed partial class WorkbenchSession
         }
         catch (Exception exception) when (exception is not ConfigurationRejectedException)
         {
-            Failed("Could not edit the reactions", exception);
+            Failed($"Could not {action}", exception);
             throw;
         }
     }

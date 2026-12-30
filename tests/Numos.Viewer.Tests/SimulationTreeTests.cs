@@ -5,6 +5,7 @@ using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.Solvers;
 using Numos.Solvers.Transport;
+using Numos.Viewer.Ui;
 using Numos.Viewer.Workspace;
 using Numos.Workbench;
 
@@ -257,6 +258,7 @@ public sealed class SimulationTreeTests
         var world = tree.GetChildren(TreeNodeId.World);
         var chunks = tree.GetChildren(simulation);
         var stages = tree.GetChildren(TreeNodeId.Solvers);
+        var configurations = tree.GetChildren(TreeNodeId.AtmosConfiguration);
         var gases = tree.GetChildren(TreeNodeId.Gases);
         var reactions = tree.GetChildren(TreeNodeId.Reactions);
         var branches = tree.GetChildren(TreeNodeId.Timeline);
@@ -271,11 +273,73 @@ public sealed class SimulationTreeTests
             Assert.That(tree.GetChildren(TreeNodeId.World), Is.SameAs(world));
             Assert.That(tree.GetChildren(simulation), Is.SameAs(chunks));
             Assert.That(tree.GetChildren(TreeNodeId.Solvers), Is.SameAs(stages));
+            Assert.That(tree.GetChildren(TreeNodeId.AtmosConfiguration), Is.SameAs(configurations));
             Assert.That(tree.GetChildren(TreeNodeId.Gases), Is.SameAs(gases));
             Assert.That(tree.GetChildren(TreeNodeId.Reactions), Is.SameAs(reactions));
             Assert.That(tree.GetChildren(TreeNodeId.Timeline), Is.SameAs(branches));
             Assert.That(tree.TryGetNode(simulation, out var after) && ReferenceEquals(after, node), Is.True);
         });
+    }
+
+    [Test]
+    public void SolverConfigurations_MatchTheEditorAndStayAcrossStageChanges()
+    {
+        var tree = RefreshedTree(out var frame);
+        var configurations = tree.GetChildren(TreeNodeId.AtmosConfiguration);
+        var shared = TreeNodeId.ForSolverConfiguration(GasTransportConfig.ConfigurationKey);
+        var editorConfigurations = AtmosConfigEditor.GetSolverConfigurations(frame.Config!);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                frame.SolverSteps.Count(step => AtmosSolverCatalog.TryGet(step.Name, out var descriptor) &&
+                                                descriptor.Configurations.Contains(shared.Key)),
+                Is.GreaterThan(1));
+            Assert.That(configurations.Count(node => node.Id == shared), Is.EqualTo(1));
+            Assert.That(
+                configurations.Select(node => node.Id.Key),
+                Is.EqualTo(editorConfigurations.Select(group => group.Key)));
+            Assert.That(
+                configurations.Select(node => node.Label),
+                Is.EqualTo(editorConfigurations.Select(group => ConfigLabels.GetSectionTitle(ConfigLabelKind.Config, group.Key))));
+        });
+
+        Run(session => session.SetSolverLayout([]));
+        var withoutStages = NextFrame();
+        tree.Refresh(withoutStages, Culture);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(withoutStages.SolverSteps, Is.Empty);
+            Assert.That(tree.GetChildren(TreeNodeId.AtmosConfiguration), Is.SameAs(configurations));
+            Assert.That(tree.TryGetNode(shared, out var node) && node.Parent == TreeNodeId.AtmosConfiguration, Is.True);
+        });
+    }
+
+    [Test]
+    public void StoredOnlySolverConfiguration_FollowsTheInspectionSnapshot()
+    {
+        const string key = "numos-viewer-tests/stored-only";
+        var id = TreeNodeId.ForSolverConfiguration(key);
+        Run(session =>
+        {
+            session.Tick(2);
+            session.ApplyConfigChange(config => config.SolverConfigurations.Add(new StoredConfiguration(key)));
+            session.Tick(1);
+        });
+        var tree = RefreshedTree(out _);
+        Assert.That(tree.TryGetNode(id, out var stored), Is.True);
+        Assert.That(stored.Label, Is.EqualTo(key));
+
+        Run(session => session.SeekTick(1));
+        var inspected = NextFrame();
+        tree.Refresh(inspected, Culture);
+        Assert.That(inspected.Timeline!.IsInspecting, Is.True);
+        Assert.That(tree.Contains(id), Is.False);
+
+        Run(session => session.ReturnToHead());
+        tree.Refresh(NextFrame(), Culture);
+        Assert.That(tree.Contains(id), Is.True);
     }
 
     [Test]
@@ -687,5 +751,12 @@ public sealed class SimulationTreeTests
             Assert.That(tree.Root, Is.Null);
             Assert.That(tree.Count, Is.Zero);
         });
+    }
+
+    private sealed record StoredConfiguration(string Key) : IAtmosSolverConfiguration
+    {
+        public IAtmosSolverConfiguration CreateSnapshot(IGasRegistry gasRegistry) => this;
+        public bool SemanticallyEquals(IAtmosSolverConfiguration other) => Equals(other);
+        public ulong ComputeStateHash() => 0;
     }
 }

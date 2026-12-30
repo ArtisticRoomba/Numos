@@ -12,7 +12,7 @@ namespace Numos.Solvers.Euler;
     NumosStages.EulerFlow,
     RunsPerSecond = NumosStages.EulerFlowRunsPerSecond,
     Configurations = [EulerFlowConfig.ConfigurationKey, GasTransportConfig.ConfigurationKey],
-    Description = "Compressible Euler gas transport inside and between chunks, with CFL substeps.")]
+    Description = "Compressible Euler gas transport inside and between chunks.")]
 internal sealed partial class EulerFlowStage : IAtmosWorldSolver
 {
     // The dictionary stays across restores and configuration changes. A restore clears the caches of each solver and a

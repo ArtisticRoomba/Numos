@@ -42,6 +42,7 @@ internal enum TreeNodeKind
     /// </summary>
     Mixture,
     AtmosConfiguration,
+    SolverConfiguration,
     Timeline,
     Branch,
     Checkpoint,
@@ -92,6 +93,7 @@ internal static class TreeNodeKinds
             [TreeNodeKind.Mixtures] = new(Icons.Thermometer, "tree-kind-mixtures", false),
             [TreeNodeKind.Mixture] = new(Icons.Thermometer, "tree-kind-mixture", false),
             [TreeNodeKind.AtmosConfiguration] = new(Icons.SlidersHorizontal, "tree-kind-atmos-configuration", false),
+            [TreeNodeKind.SolverConfiguration] = new(Icons.SlidersHorizontal, "tree-kind-atmos-configuration", false),
             [TreeNodeKind.Timeline] = new(Icons.History, "tree-kind-timeline", false),
             [TreeNodeKind.Branch] = new(Icons.GitBranch, "tree-kind-branch", false),
             [TreeNodeKind.Checkpoint] = new(Icons.Save, "tree-kind-checkpoint", false),

@@ -562,7 +562,8 @@ public partial class SimulationViewer
     /// </returns>
     private VoxelFaceState? GetVoxelFaceState(VoxelAddress address)
     {
-        if (_simulation is not { } simulation ||
+        if (IsPipelineInteractionBlocked ||
+            _simulation is not { } simulation ||
             !simulation.Snapshots.TryGetValue(address.Chunk.Position, out var chunk))
         {
             return null;

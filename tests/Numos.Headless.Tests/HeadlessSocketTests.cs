@@ -151,6 +151,7 @@ public sealed class HeadlessSocketTests
             Assert.That(all.GetProperty("more").GetBoolean(), Is.True);
             Assert.That(all.GetProperty("entries")[0].GetProperty("sequence").GetInt64(), Is.EqualTo(1));
             Assert.That(rest.GetProperty("entries")[0].GetProperty("sequence").GetInt64(), Is.EqualTo(2));
+            Assert.That(rest.GetProperty("entries")[0].GetProperty("branch").GetString(), Is.EqualTo("main"));
             Assert.That(rest.GetProperty("latestSequence").GetInt64(), Is.GreaterThanOrEqualTo(2));
             Assert.That(run.Result("errors").GetProperty("log").GetProperty("entries").GetArrayLength(), Is.Zero);
             Assert.That(run.ErrorCode("badLevel"), Is.EqualTo("invalidProperty"));

@@ -1506,6 +1506,10 @@ the solver itself (see "Class solvers" below). The other option is a solver conf
 solvers share. Do not put a setting in an unmarked field on a solver. Numos does not save or record that field, so a
 replay runs with whatever value it holds then.
 
+In the Viewer, **World → Atmosphere settings** has one editor per configuration key. A stage's Properties links to
+the configuration groups it uses. An edit or reset in a group applies to the world, including all stages that read
+the key.
+
 The built-in stages read `EulerFlowConfig` (key `numos/euler-flow`), `GasTransportConfig` (`numos/gas-transport`),
 `ThermalConfig` (`numos/thermal`), and `GasReactionConfig` (`numos/gas-reactions`). Each stage runs with the type's
 `Default` when none is registered. The properties are init-only, so the copy constructor changes one setting of an
@@ -1675,7 +1679,7 @@ name, with your mod as the prefix. `Add<T>` can override the placement and the r
 | `Interval`           | A fixed interval in ticks. Set this or `RunsPerSecond`, not both. With neither, the stage runs every tick and the build warns (`NUMOSSOLVER017`).                                                                                                                                      |
 | `Neighbors`          | What `context.Topology` holds: `None` (the default), `Cartesian`, `ExplicitLinks`, or `All`.                                                                                                                                                                                           |
 | `SharesIntervalWith` | The stage that hands data to this one within a tick. Numos does not enforce it, but tools warn when the two intervals differ.                                                                                                                                                          |
-| `Configurations`     | The keys of every solver configuration the stage reads, main one first. Tools show those configurations with the stage, in this order. Several stages can name one key, and Numos does not check that a key is registered. A blank or repeated key fails the build (`NUMOSSOLVER022`). |
+| `Configurations`     | The keys of every solver configuration the stage reads, main one first. The Viewer links to the editors in this order. Several stages can name one key, and Numos does not check that a key is registered. A blank or repeated key fails the build (`NUMOSSOLVER022`). |
 
 Without `After` or `Before`, `Add` places the stage where a registered layout puts it, trying the world's own layout
 first. So `thermodynamics` goes back where it was when you remove it and add it again by name. A stage that no layout

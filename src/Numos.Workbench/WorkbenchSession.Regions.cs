@@ -218,7 +218,7 @@ public sealed partial class WorkbenchSession
     {
         ArgumentNullException.ThrowIfNull(edit);
         return Guard(
-            "Could not edit the region",
+            $"Could not edit region {FormatChunk(box.Min)} to {FormatChunk(box.Max)}{DescribeSimulationTarget(simulation)}",
             () =>
             {
                 ThrowIfInspecting();
@@ -267,6 +267,10 @@ public sealed partial class WorkbenchSession
 
                 // A chunk created above holds no gas, so removing gas from a box of new chunks only wakes them.
                 bool clearGas = edit.ClearGas && created < chunkCount;
+                var gases = plan.Gases
+                    .Where(static gas => gas.Moles > 0f)
+                    .Select(static gas => new AtmosGasAmount(gas.GasId, gas.Moles))
+                    .ToArray();
                 var boxEdit = new AtmosVoxelBoxEdit
                 {
                     Classification = edit.Classification is { } classification
@@ -277,10 +281,7 @@ public sealed partial class WorkbenchSession
                     Permeability = edit.Permeability,
                     ClearGas = clearGas,
                     TemperatureK = edit.TemperatureK,
-                    Gases = plan.Gases
-                        .Where(static gas => gas.Moles > 0f)
-                        .Select(static gas => new AtmosGasAmount(gas.GasId, gas.Moles))
-                        .ToArray(),
+                    Gases = gases,
                     GasTemperatureK = plan.GasTemperature
                 };
 
@@ -300,7 +301,10 @@ public sealed partial class WorkbenchSession
                     velocityVoxels,
                     applied.SolidOrVoidVoxelsSkipped);
 
-                Info(DescribeRegionEdit(box, edit, result));
+                long airVoxels = clearGas || gases.Length > 0
+                    ? CountRegionAirVoxels(target, box, edit, result)
+                    : edited - result.SolidOrVoidVoxelsSkipped;
+                Info(DescribeRegionEdit(box, edit, result, target.Id, airVoxels, clearGas, gases.Length));
                 return result;
             });
     }
@@ -410,54 +414,117 @@ public sealed partial class WorkbenchSession
         }
     }
 
-    private static string DescribeRegionEdit(VoxelBox box, RegionEdit edit, RegionEditResult result)
+    private static long CountRegionAirVoxels(
+        AtmosSimulation target,
+        VoxelBox box,
+        RegionEdit edit,
+        RegionEditResult result)
+    {
+        if (edit.Classification is { } classification)
+            return VoxelFaceData.IsAirRoom(classification) ? result.VoxelsEdited : 0;
+
+        if (edit.BlockedFaces.HasValue || edit.Permeability.HasValue)
+            return result.VoxelsEdited - result.SolidOrVoidVoxelsSkipped;
+
+        long count = 0;
+        var dimensions = target.ChunkDimensions;
+        foreach (var handle in target.GetChunkHandles())
+        {
+            if (!box.TryGetLocalBounds(handle.Position, dimensions, out var low, out var high))
+                continue;
+
+            if (!target.TryGetChunkSnapshot(handle, default, AtmosChunkSnapshotFields.VoxelClassification, out var snapshot))
+                continue;
+
+            for (int z = low.Z; z <= high.Z; z++)
+            for (int y = low.Y; y <= high.Y; y++)
+            {
+                int row = dimensions.X * (y + dimensions.Y * z);
+                for (int x = low.X; x <= high.X; x++)
+                {
+                    if (VoxelFaceData.IsAirRoom(snapshot.VoxelRoomMap[row + x]))
+                        count++;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    private string DescribeRegionEdit(
+        VoxelBox box,
+        RegionEdit edit,
+        RegionEditResult result,
+        AtmosSimulationId simulation,
+        long airVoxels,
+        bool clearedGas,
+        int gasDoses)
     {
         var parts = new List<string>();
+        long covered = result.VoxelsEdited;
+        long nonAir = covered - airVoxels;
         if (edit.Classification is { } classification)
-            parts.Add($"classification {classification}");
-
-        if (edit.Displacement == GasDisplacement.Displace && edit.Classification == VoxelClassification.RoomSolid)
-            parts.Add("pushing gas out");
+        {
+            parts.Add($"Set classification {classification}{DescribeDisplacement(classification, edit.Displacement)}" +
+                      $" for {VoxelCount(covered)}.");
+        }
 
         if (edit.BlockedFaces is { } faces)
-            parts.Add($"blocked faces {VoxelFaceLabels.Format(faces)}");
+            parts.Add(DescribeAirRegionEdit("Blocked faces", VoxelFaceLabels.Format(faces), airVoxels, nonAir));
 
         if (edit.Permeability is { } permeability)
-            parts.Add(string.Create(CultureInfo.InvariantCulture, $"permeability {permeability:G6}"));
+        {
+            parts.Add(DescribeAirRegionEdit(
+                "Permeability", permeability.ToString("G6", CultureInfo.InvariantCulture), airVoxels, nonAir));
+        }
 
         if (edit.ClearGas)
-            parts.Add("cleared gas");
+        {
+            parts.Add(clearedGas
+                ? DescribeAirRegionEdit("Gas removal", null, airVoxels, nonAir)
+                : $"Gas removal skipped for {VoxelCount(covered)}. New chunks start empty.");
+        }
 
         if (edit.TemperatureK is { } temperature)
-            parts.Add(string.Create(CultureInfo.InvariantCulture, $"temperature {temperature:G6} K"));
+            parts.Add(FormattableString.Invariant($"Set temperature to {temperature:G6} K for {VoxelCount(covered)}."));
 
-        if (edit.Gases is { Count: > 0 } gases)
-            parts.Add($"{gases.Count} gas{(gases.Count == 1 ? string.Empty : "es")}");
+        if (gasDoses > 0)
+        {
+            string types = $"{gasDoses} gas {(gasDoses == 1 ? "dose" : "doses")} per voxel";
+            parts.Add(DescribeAirRegionEdit("Gas injection", types, airVoxels, nonAir));
+        }
+        else if (edit.Gases is { Count: > 0 })
+        {
+            parts.Add($"Gas injection skipped for {VoxelCount(covered)}. All gas amounts were zero.");
+        }
 
         if (edit.Velocity is { } velocity)
         {
-            parts.Add(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"velocity ({velocity.X:G6}, {velocity.Y:G6}, {velocity.Z:G6}) m/s"));
+            long written = result.VelocityVoxels;
+            string value = FormattableString.Invariant($"({velocity.X:G6}, {velocity.Y:G6}, {velocity.Z:G6}) m/s");
+            parts.Add(written > 0
+                ? $"Set velocity to {value} for {VoxelCount(written)}. Skipped {VoxelCount(covered - written)}."
+                : $"Velocity skipped for {VoxelCount(covered)}.");
         }
 
-        string what = parts.Count == 0 ? "no changes" : string.Join(", ", parts);
-        string text = string.Create(
-            CultureInfo.InvariantCulture,
-            $"Edited region ({box.Min.X}, {box.Min.Y}, {box.Min.Z}) to ({box.Max.X}, {box.Max.Y}, {box.Max.Z}): " +
-            $"{what}, {result.VoxelsEdited} voxels in {result.ChunksTouched} chunks");
-
         if (result.ChunksCreated > 0)
-            text += $", {result.ChunksCreated} chunks created";
+            parts.Add($"Created {result.ChunksCreated} {(result.ChunksCreated == 1 ? "chunk" : "chunks")}.");
 
         if (result.VoxelsSkipped > 0)
-            text += $", {result.VoxelsSkipped} voxels skipped outside chunks";
+            parts.Add($"Skipped {VoxelCount(result.VoxelsSkipped)} outside chunks.");
 
-        if (result.SolidOrVoidVoxelsSkipped > 0)
-            text += $", {result.SolidOrVoidVoxelsSkipped} solid or void voxels left without face data";
+        string region = $"Region {FormatChunk(box.Min)} to {FormatChunk(box.Max)}{DescribeSimulationTarget(simulation)}.";
+        return parts.Count > 0 ? $"{region} {string.Join(" ", parts)}" : $"{region} No edits requested.";
+    }
 
-        return text + ".";
+    private static string DescribeAirRegionEdit(string operation, string? value, long applied, long nonAir)
+    {
+        if (applied == 0)
+            return $"{operation} skipped for {VoxelCount(nonAir)}" + (nonAir > 0 ? " (solid or void)." : ".");
+
+        string detail = value is null ? string.Empty : $" ({value})";
+        string skipped = nonAir > 0 ? $" Skipped {VoxelCount(nonAir)} (solid or void)." : string.Empty;
+        return $"{operation}{detail} applied to {VoxelCount(applied)}." + skipped;
     }
 
     private readonly record struct RegionGasPlan(

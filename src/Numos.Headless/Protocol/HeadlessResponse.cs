@@ -252,6 +252,7 @@ internal sealed class LogEntryInfo
     public required string Timestamp { get; init; }
     public required string Level { get; init; }
     public long? Tick { get; init; }
+    public string? Branch { get; init; }
     public required string Source { get; init; }
     public required string Message { get; init; }
 }

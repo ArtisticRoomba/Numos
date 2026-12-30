@@ -82,16 +82,72 @@ public sealed class WorkbenchFaceTests
     public void FaceEdits_LogTheFacesInAxisNotation()
     {
         using var session = CreateSession();
+        session.SetSimulationName(session.ActiveSimulationId!.Value, "Chamber A");
         session.SetVoxelBlockedFaces(session.GetCell(Int3.Zero, 1, 0, 0), VoxelFaces.NegX | VoxelFaces.PosY);
         session.EditRegion(new VoxelBox(new Int3(0, 0, 0), new Int3(1, 0, 0)), new RegionEdit(BlockedFaces: VoxelFaces.All));
 
         string[] messages = session.Log.Snapshot().Select(static entry => entry.Message).ToArray();
         Assert.Multiple(() =>
         {
-            Assert.That(messages, Has.Some.EqualTo("Set blocked faces -X, +Y for 1 voxel."));
-            Assert.That(messages, Has.Some.Contains("blocked faces -X, +X, -Y, +Y, -Z, +Z,"));
+            Assert.That(messages, Has.Some.EqualTo("Set blocked faces -X, +Y for voxel (1, 0, 0) of chunk (0, 0, 0) in 'Chamber A'."));
+            Assert.That(messages, Has.Some.Contains("Blocked faces (-X, +X, -Y, +Y, -Z, +Z) applied to 2 voxels."));
             Assert.That(messages, Has.None.Contains("NegX"));
             Assert.That(messages, Has.None.Contains("All"));
+        });
+    }
+
+    [Test]
+    public void SelectionEdit_ReportsWhereItStoppedAndHowManyVoxelsItAppliedTo()
+    {
+        using var session = CreateSession();
+        session.SetSimulationName(session.ActiveSimulationId!.Value, "Chamber A");
+        var first = session.GetCell(Int3.Zero, 1, 0, 0);
+        var solid = session.GetCell(Int3.Zero, 2, 0, 0);
+        var last = session.GetCell(Int3.Zero, 3, 0, 0);
+        session.SetVoxelClassification(solid, VoxelClassification.RoomSolid);
+
+        Assert.Throws<InvalidOperationException>(() => session.SetVoxelPermeability([first, solid, last], 0.5f));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(session.GetVoxelFaceData(first).Permeability, Is.EqualTo(0.5f));
+            Assert.That(session.GetVoxelFaceData(last).Permeability, Is.EqualTo(1f));
+            Assert.That(session.Log.Snapshot()[^1].Message, Does.Contain(
+                "Could not set permeability for voxel (2, 0, 0) of chunk (0, 0, 0) in 'Chamber A'. Applied to 1 voxel before stopping"));
+        });
+    }
+
+    [Test]
+    public void InjectionAndIgnition_ReportSkippedSolidAndVoidVoxels()
+    {
+        using var session = CreateSession();
+        session.SetSimulationName(session.ActiveSimulationId!.Value, "Chamber A");
+        var air = session.GetCell(Int3.Zero, 1, 0, 0);
+        var solid = session.GetCell(Int3.Zero, 2, 0, 0);
+        var space = session.GetCell(Int3.Zero, 3, 0, 0);
+        session.SetVoxelClassification(solid, VoxelClassification.RoomSolid);
+        session.SetVoxelClassification(space, VoxelClassification.RoomVoid);
+        int start = session.Log.Snapshot().Length;
+
+        int selected = session.AddVoxelGas([air, solid, space, air], 0, 2f, 300f);
+        bool ignitedSolid = session.TryQueueVoxelIgnition(solid, 1500f, 0.01f, null);
+        bool ignitedSpace = session.TryQueueVoxelIgnition(space, 1500f, 0.01f, null);
+        bool ignitedAir = session.TryQueueVoxelIgnition(air, 1500f, 0.01f, null);
+        var entries = session.Log.Snapshot()[start..];
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(selected, Is.EqualTo(3));
+            Assert.That(ignitedSolid, Is.False);
+            Assert.That(ignitedSpace, Is.False);
+            Assert.That(ignitedAir, Is.True);
+            Assert.That(entries, Has.Length.EqualTo(4));
+            Assert.That(entries[0].Message, Does.Contain("Injected 2 mol Air (0) per voxel at 300 K into 1 voxel"));
+            Assert.That(entries[0].Message, Does.Contain("Skipped 2 voxels (solid or void)"));
+            Assert.That(entries[1].Message, Does.Contain("because the voxel is solid"));
+            Assert.That(entries[2].Message, Does.Contain("because the voxel is void"));
+            Assert.That(entries[3].Message, Is.EqualTo(
+                "Queued ignition at 1500 K with a source volume of 0.01 m³ for voxel (1, 0, 0) of chunk (0, 0, 0) in 'Chamber A'."));
         });
     }
 

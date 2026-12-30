@@ -78,7 +78,8 @@ public sealed partial class WorkbenchSession
                 var world = RequireWorld();
                 ThrowIfInspecting();
                 var portal = world.CreatePortal(first, second, flags, areaFraction);
-                Info("Created portal. It activates on the next tick.");
+                Info($"Queued portal {portal.Links.Index + 1} between {DescribeEndpoint(first)} and {DescribeEndpoint(second)} " +
+                     $"for {DescribeTransport(flags)}. {DescribeOpening(areaFraction, flags)} It activates on the next tick.");
                 return portal;
             });
     }
@@ -142,7 +143,10 @@ public sealed partial class WorkbenchSession
                 ThrowIfInspecting();
                 ExplicitLinkDefinition[] links = BuildDockLinks(dock);
                 var handle = world.CreateDock(links);
-                Info($"Created dock with {links.Length} links. It activates on the next tick.");
+                string count = links.Length == 1 ? "1 link" : $"{links.Length} links";
+                Info($"Queued dock {handle.Links.Index + 1} between {DescribeDockEndpoint(dock.First)} and " +
+                     $"{DescribeDockEndpoint(dock.Second)} ({count} for {DescribeTransport(dock.Flags)}). " +
+                     $"{DescribeOpening(dock.AreaFraction, dock.Flags)}{DescribeDockOrientation(dock)} It activates on the next tick.");
                 return handle;
             });
     }
@@ -152,15 +156,84 @@ public sealed partial class WorkbenchSession
     /// </summary>
     public void DestroyLinkSet(ExplicitLinkSetHandle handle)
     {
-        Guard(
-            "Could not remove the connection",
-            () =>
+        string kind = "connection";
+        try
+        {
+            var world = RequireWorld();
+            kind = world.GetLinkSets().FirstOrDefault(set => set.Handle == handle)?.Kind switch
             {
-                var world = RequireWorld();
-                ThrowIfInspecting();
-                world.DestroyLinks(handle);
-                Info("The connection will be removed on the next tick.");
-            });
+                ExplicitLinkSetKind.Portal => "portal",
+                ExplicitLinkSetKind.Dock => "dock",
+                ExplicitLinkSetKind.Arbitrary => "link set",
+                _ => kind
+            };
+            ThrowIfInspecting();
+            world.DestroyLinks(handle);
+            Info($"Queued removal of {kind} {handle.Index + 1} for the next tick.");
+        }
+        catch (Exception exception)
+        {
+            Failed($"Could not remove {kind} {handle.Index + 1}", exception);
+            throw;
+        }
+    }
+
+    private string DescribeEndpoint(AtmosCellRef cell)
+    {
+        if (cell.IsGasMixture)
+        {
+            int slot = cell.Chunk.Position.X * AtmosWorld.GasMixturePageSize + cell.LocalVoxelIndex;
+            return FormatMixture(new GasMixtureId(slot, cell.Simulation.Generation));
+        }
+
+        return $"voxel {cell.LocalVoxelIndex} of chunk {FormatChunk(cell.Chunk.Position)} in '{GetSimulationName(cell.Simulation)}'";
+    }
+
+    private string DescribeDockEndpoint(DockEndpoint endpoint)
+    {
+        string face = endpoint.Face switch
+        {
+            DockFace.NegativeX => "-X",
+            DockFace.PositiveX => "+X",
+            DockFace.NegativeY => "-Y",
+            DockFace.PositiveY => "+Y",
+            DockFace.NegativeZ => "-Z",
+            DockFace.PositiveZ => "+Z",
+            _ => endpoint.Face.ToString()
+        };
+        return $"{face} face of chunk {FormatChunk(endpoint.ChunkPosition)} in '{GetSimulationName(endpoint.Simulation)}'";
+    }
+
+    private static string DescribeTransport(ExplicitLinkFlags flags) => flags switch
+    {
+        ExplicitLinkFlags.GasTransport => "gas flow",
+        ExplicitLinkFlags.ThermalTransport => "heat conduction",
+        _ => "gas flow and heat conduction"
+    };
+
+    private static string DescribeOpening(float? areaFraction, ExplicitLinkFlags flags)
+    {
+        bool carriesGas = (flags & ExplicitLinkFlags.GasTransport) != 0;
+        string label = carriesGas ? "Opening area for gas flow" : "Stored opening area";
+        if (areaFraction is not { } area)
+            return $"{label} uses the configured default.";
+
+        string opening = FormattableString.Invariant($"{label} is {area} of a voxel face.");
+        return carriesGas && area == 0f ? $"{opening} Gas flow is blocked." : opening;
+    }
+
+    private static string DescribeDockOrientation(DockDefinition dock)
+    {
+        var orientation = new List<string>(3);
+        int rotation = (dock.Rotation & 3) * 90;
+        if (rotation != 0)
+            orientation.Add($"rotation {rotation}°");
+        if (dock.FlipU)
+            orientation.Add("Flip U");
+        if (dock.FlipV)
+            orientation.Add("Flip V");
+
+        return orientation.Count == 0 ? string.Empty : $" Second face ({string.Join(", ", orientation)}).";
     }
 
     /// <summary>
@@ -181,14 +254,19 @@ public sealed partial class WorkbenchSession
     public SolverEditResult SetSolverEnabled(string name, bool enabled)
     {
         return Guard(
-            $"Could not change solver '{name}'",
+            $"Could not {(enabled ? "enable" : "disable")} solver stage '{name}'",
             () =>
             {
                 var world = RequireWorld();
                 ThrowIfInspecting();
-                return world.Solvers.SetEnabled(name, enabled)
-                    ? SolverEdited(true, $"{(enabled ? "Enabled" : "Disabled")} solver '{name}'.")
-                    : SolverEdited(false, $"Solver '{name}' does not exist.", WorkbenchLogLevel.Warn);
+                var before = world.Solvers.Steps.FirstOrDefault(step => step.Name == name);
+                if (!world.Solvers.SetEnabled(name, enabled))
+                    return SolverEdited(false, $"Could not change '{name}'. It is no longer in the pipeline.", WorkbenchLogLevel.Warn);
+
+                string state = enabled ? "enabled" : "disabled";
+                return SolverEdited(true, before.IsEnabled == enabled
+                    ? $"Solver stage '{name}' is already {state}."
+                    : $"{(enabled ? "Enabled" : "Disabled")} solver stage '{name}'.");
             });
     }
 
@@ -210,14 +288,19 @@ public sealed partial class WorkbenchSession
     public SolverEditResult SetSolverInterval(string name, int interval)
     {
         return Guard(
-            $"Could not change the interval of solver '{name}'",
+            $"Could not set the interval for '{name}' to {SolverPipelineEditor.TickCount(interval)}",
             () =>
             {
                 var world = RequireWorld();
                 ThrowIfInspecting();
-                return world.Solvers.SetInterval(name, interval)
-                    ? SolverEdited(true, $"Set solver '{name}' to run every {interval} ticks.")
-                    : SolverEdited(false, $"Solver '{name}' does not exist.", WorkbenchLogLevel.Warn);
+                var before = world.Solvers.Steps.FirstOrDefault(step => step.Name == name);
+                if (!world.Solvers.SetInterval(name, interval))
+                    return SolverEdited(false, $"Could not set the interval for '{name}'. It is no longer in the pipeline.",
+                        WorkbenchLogLevel.Warn);
+
+                return SolverEdited(true, before.Interval == interval
+                    ? $"The interval for '{name}' is already {SolverPipelineEditor.TickCount(interval)}."
+                    : SolverPipelineEditor.DescribeInterval(name, before.Interval, interval));
             });
     }
 
@@ -229,14 +312,27 @@ public sealed partial class WorkbenchSession
     ///     The logged message. <see cref="SolverEditResult.Applied" /> is <see langword="true" /> when the layout
     ///     changed and <see langword="false" /> when it already matched.
     /// </returns>
+    /// <remarks>
+    ///     An inserted stage's initialization can throw after the world installs the layout. The layout stays
+    ///     installed and the call rethrows the initialization error.
+    /// </remarks>
     /// <exception cref="ArgumentException">
     ///     The world rejected the layout. The pipeline stays unchanged and the log holds the reason.
     /// </exception>
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
     public SolverEditResult SetSolverLayout(IReadOnlyList<AtmosWorldSolverLayoutEntry> stages)
     {
+        return ApplySolverLayout(stages, null);
+    }
+
+    internal SolverEditResult ApplySolverLayout(IReadOnlyList<AtmosWorldSolverLayoutEntry> stages, string? transportPreset)
+    {
         ArgumentNullException.ThrowIfNull(stages);
-        return Guard("Could not change the solver layout", () => ApplySolverLayout(stages));
+        string layout = transportPreset == null ? "requested solver layout" : $"{transportPreset} transport preset";
+        return GuardSolverLayoutEdit(
+            $"Could not apply the {layout}",
+            $"Applied the {layout}.",
+            (world, before) => ChangeSolverLayout(world, before, stages, transportPreset));
     }
 
     /// <summary>
@@ -263,41 +359,45 @@ public sealed partial class WorkbenchSession
     /// </exception>
     public SolverEditResult ResetSolvers(string? layoutName = null)
     {
-        return Guard(
+        return GuardSolverLayoutEdit(
             "Could not reset the solvers",
-            () =>
+            "Restored the solver pipeline defaults.",
+            (world, before) =>
             {
-                var world = RequireWorld();
                 var layout = ResolveLayout(layoutName) ?? ProjectLayout(world);
-                if (world.Solvers.Steps.All(static step => step.Kind == AtmosWorldSolverKind.Catalog))
+                if (before.All(static step => step.Kind == AtmosWorldSolverKind.Catalog))
                 {
-                    ThrowIfInspecting();
-                    world.Solvers.SetLayout(
+                    bool changed = world.Solvers.SetLayout(
                         layout.Stages
                             .Select(name => new AtmosWorldSolverLayoutEntry(name, true, world.Solvers.GetDefaultInterval(name)))
                             .ToArray());
 
-                    return SolverEdited(true, "Reset the solver pipeline to its defaults.");
+                    if (!changed)
+                        return SolverEdited(true, $"The solver pipeline already matches the defaults for '{layout.Name}'.");
                 }
-
-                try
+                else if (!world.IsRecording)
                 {
                     world.Solvers.ResetToLayout(layout);
-                    return SolverEdited(true, "Reset the solver pipeline to its defaults.");
                 }
-                catch (InvalidOperationException)
+                else
                 {
-                    foreach (var step in world.Solvers.Steps)
+                    foreach (var step in before)
                     {
                         if (!step.IsEnabled)
                             world.Solvers.SetEnabled(step.Name, true);
                     }
 
+                    string warning = $"Could not restore the '{layout.Name}' layout. Stages added by the host cannot be removed during recording.";
+                    string enabled = SolverPipelineEditor.DescribeChanges(before, world.Solvers.Steps);
                     return SolverEdited(
                         false,
-                        "The world records, so the session enabled every solver stage and kept the stage order.",
+                        enabled.Length == 0 ? warning : $"{warning} {enabled}",
                         WorkbenchLogLevel.Warn);
                 }
+
+                string reset = $"Restored the solver pipeline defaults for '{layout.Name}'.";
+                string changes = SolverPipelineEditor.DescribeChanges(before, world.Solvers.Steps);
+                return SolverEdited(true, changes.Length == 0 ? reset : $"{reset} {changes}");
             });
     }
 
@@ -313,12 +413,61 @@ public sealed partial class WorkbenchSession
                throw new InvalidOperationException("No default solver layout is registered.");
     }
 
-    private SolverEditResult ApplySolverLayout(IReadOnlyList<AtmosWorldSolverLayoutEntry> stages)
+    private SolverEditResult ChangeSolverLayout(
+        AtmosWorld world,
+        IReadOnlyList<AtmosWorldSolverStep> before,
+        IReadOnlyList<AtmosWorldSolverLayoutEntry> stages,
+        string? transportPreset)
     {
-        var world = RequireWorld();
-        ThrowIfInspecting();
         bool changed = world.Solvers.SetLayout(stages);
-        return SolverEdited(changed, changed ? "Changed the solver layout." : "The solver layout already matches.");
+        if (!changed)
+        {
+            return SolverEdited(false, transportPreset == null
+                ? "The requested solver stages, order, intervals and enabled states already match the pipeline."
+                : $"The solver pipeline already matches the {transportPreset} transport preset.");
+        }
+
+        string changes = SolverPipelineEditor.DescribeChanges(before, world.Solvers.Steps);
+        return SolverEdited(true, transportPreset == null ? changes : $"Applied the {transportPreset} transport preset. {changes}");
+    }
+
+    private SolverEditResult GuardSolverLayoutEdit(
+        string rejected,
+        string applied,
+        Func<AtmosWorld, IReadOnlyList<AtmosWorldSolverStep>, SolverEditResult> edit)
+    {
+        AtmosWorld? world = null;
+        IReadOnlyList<AtmosWorldSolverStep>? before = null;
+        try
+        {
+            world = RequireWorld();
+            ThrowIfInspecting();
+            before = world.Solvers.Steps;
+            return edit(world, before);
+        }
+        catch (Exception exception) when (before != null && world!.Solvers.Steps is { } after && !before.SequenceEqual(after))
+        {
+            DefinitionRevision++;
+            string changes = SolverPipelineEditor.DescribeChanges(before, after);
+            bool replacedAllStages = before.Any(static step => step.Kind == AtmosWorldSolverKind.Host) &&
+                                     after.All(static step => step.Kind == AtmosWorldSolverKind.Catalog);
+            var initialized = replacedAllStages
+                ? after
+                : after.Where(stage => before.All(old => old.Name != stage.Name)).ToArray();
+            string failure = initialized.Count switch
+            {
+                1 => $"Initialization failed for '{initialized[0].Name}'",
+                > 1 => "At least one stage failed to initialize",
+                _ => "The solver edit ended with an error"
+            };
+            Failed($"{applied} {changes} {failure}", exception);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            Failed(rejected, exception);
+            throw;
+        }
     }
 
     private SolverEditResult SolverEdited(
@@ -327,7 +476,7 @@ public sealed partial class WorkbenchSession
         WorkbenchLogLevel level = WorkbenchLogLevel.Info)
     {
         DefinitionRevision++;
-        Log.Write(level, LogSource, message, null, World?.TickCount);
+        WriteProjectLog(level, LogSource, message);
         return new SolverEditResult(applied, message, level);
     }
 }

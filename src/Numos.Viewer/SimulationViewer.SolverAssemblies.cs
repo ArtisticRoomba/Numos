@@ -16,7 +16,7 @@ public partial class SimulationViewer
     private readonly SolverAssemblyLoader _solverLoader = new();
 
     private bool _requestSolverAssemblyModal;
-    private FeedbackLines? _solverAssemblyFeedback;
+    private IReadOnlyList<(string Text, WorkbenchLogLevel Level)>? _solverAssemblyFeedback;
     private bool _solverAssemblyLoadPending;
     private string _solverAssemblyPath = string.Empty;
 
@@ -27,7 +27,7 @@ public partial class SimulationViewer
     {
         ArgumentNullException.ThrowIfNull(reports);
         foreach (var report in reports)
-            WriteSolverAssemblyReport(report);
+            WriteSolverAssemblyMessages(report.DescribeMessages());
     }
 
     /// <summary>
@@ -36,7 +36,7 @@ public partial class SimulationViewer
     /// </summary>
     private void RenderLoadSolversMenuItem()
     {
-        ImGui.BeginDisabled(!_solverLoader.IsSupported);
+        ImGui.BeginDisabled(!_solverLoader.IsSupported || IsPipelineInteractionBlocked);
         if (ImGui.MenuItem($"{Icons.Plug} {Locale.GetString("load-solvers-menu")}"))
             RequestLoadSolvers();
 
@@ -50,7 +50,7 @@ public partial class SimulationViewer
     /// </summary>
     private void RenderLoadSolversButton()
     {
-        ImGui.BeginDisabled(!_solverLoader.IsSupported);
+        ImGui.BeginDisabled(!_solverLoader.IsSupported || IsPipelineInteractionBlocked);
         if (ImGui.Button(Locale.GetString("load-solvers-menu") + "##solver-load-assemblies"))
             RequestLoadSolvers();
 
@@ -70,17 +70,30 @@ public partial class SimulationViewer
         string popupId = $"{Locale.GetString("load-solvers-title")}###load-solvers";
         ImGuiExtensions.OpenPopupWhenRequested(popupId, ref _requestSolverAssemblyModal);
         CenterNextReplayModal();
+        float width = Math.Min(38f * ImGui.GetFontSize(), ImGui.GetMainViewport().WorkSize.X);
+        ImGui.SetNextWindowSize(new Vector2(width, 0f));
         bool open = true;
         using var modal = ImGuiExtensions.BeginPopupModal(popupId, ref open);
         if (!modal.IsVisible)
             return;
 
-        ImGui.PushTextWrapPos(560f);
-        ImGui.TextUnformatted(Locale.GetString("load-solvers-description"));
-        ImGui.PopTextWrapPos();
-        ImGui.SetNextItemWidth(400f);
-        ImGui.InputText(Locale.GetString("replay-file-path-label") + "##solver-assembly-path", ref _solverAssemblyPath, 4096);
+        ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("load-solvers-purpose"));
+        ImGui.Spacing();
+        ImGuiExtensions.StateIcon(ValueState.Warning);
         ImGui.SameLine();
+        ImGui.BeginGroup();
+        ImGui.PushTextWrapPos(0f);
+        ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Caution, Locale.GetString("load-solvers-code-title"));
+        ImGui.TextUnformatted(Locale.GetString("load-solvers-code-warning"));
+        ImGui.PopTextWrapPos();
+        ImGui.EndGroup();
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+        ImGui.TextUnformatted(Locale.GetString("load-solvers-path-label"));
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputText("##solver-assembly-path", ref _solverAssemblyPath, 4096);
         if (ImGui.Button(Locale.GetString("load-solvers-browse-file")))
             PickSolverAssemblyPath(folder: false);
 
@@ -90,13 +103,18 @@ public partial class SimulationViewer
 
         if (_solverAssemblyFeedback is { } feedback)
         {
-            ImGui.PushTextWrapPos(560f);
-            foreach (string line in feedback.Lines.Where(static line => !string.IsNullOrWhiteSpace(line)))
-                ImGuiExtensions.TextColoredUnformatted(feedback.IsError ? ViewerTheme.Error : ViewerTheme.Running, line);
+            ImGui.PushTextWrapPos(0f);
+            foreach (var (line, level) in feedback)
+            {
+                ImGuiExtensions.TextColoredUnformatted(
+                    level == WorkbenchLogLevel.Error ? ViewerTheme.Error : ViewerTheme.Running,
+                    line);
+            }
 
             ImGui.PopTextWrapPos();
         }
 
+        ImGui.Spacing();
         ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_solverAssemblyPath) || _solverAssemblyLoadPending || !_solverLoader.IsSupported);
 
         if (ImGui.Button(Locale.GetString("load-solvers-button"), new Vector2(120f, 0f)))
@@ -104,12 +122,16 @@ public partial class SimulationViewer
 
         ImGui.EndDisabled();
         ImGui.SameLine();
-        if (ImGui.Button(Locale.GetString("common-close"), new Vector2(120f, 0f)))
+        string dismiss = Locale.GetString(_solverAssemblyLoadPending || _solverAssemblyFeedback != null ? "common-close" : "common-cancel");
+        if (ImGui.Button(dismiss + "###solver-assembly-dismiss", new Vector2(120f, 0f)))
             ImGui.CloseCurrentPopup();
+
+        ImGui.SetItemDefaultFocus();
     }
 
     private void PickSolverAssemblyPath(bool folder)
     {
+        string failure = Locale.GetString("load-solvers-picker-error");
         try
         {
             string? initialDirectory = null;
@@ -129,7 +151,7 @@ public partial class SimulationViewer
 
             if (string.IsNullOrWhiteSpace(path))
             {
-                _solverAssemblyFeedback = new FeedbackLines([Locale.GetString("replay-file-open-dialog-error")], true);
+                _solverAssemblyFeedback = [(failure, WorkbenchLogLevel.Error)];
                 return;
             }
 
@@ -138,9 +160,7 @@ public partial class SimulationViewer
         }
         catch (Exception exception)
         {
-            _solverAssemblyFeedback = new FeedbackLines(
-                [$"{Locale.GetString("replay-file-open-dialog-error")} {exception.Message}"],
-                true);
+            _solverAssemblyFeedback = [($"{failure} {exception.Message}", WorkbenchLogLevel.Error)];
         }
     }
 
@@ -150,44 +170,32 @@ public partial class SimulationViewer
     private void StartSolverAssemblyLoad(string path)
     {
         var loader = _solverLoader;
+        string failureAction = $"Could not load solvers from '{path}'";
         _solverAssemblyLoadPending = true;
         _solverAssemblyFeedback = null;
         Send(
             _ => loader.Load(path),
             result =>
             {
+                _document.Tree.InvalidateSolverConfigurations();
                 _solverAssemblyLoadPending = false;
                 if (result.Exception is { } exception)
+                    _solverAssemblyFeedback = [($"{failureAction}: {DescribeFailure(exception)}", WorkbenchLogLevel.Error)];
+                else
                 {
-                    _solverAssemblyFeedback = new FeedbackLines([DescribeFailure(exception)], true);
-                    WriteException(Locale.GetString("load-solvers-title"), exception);
-                    return;
+                    var lines = result.Value!.DescribeMessages();
+                    _solverAssemblyFeedback = lines;
+                    WriteSolverAssemblyMessages(lines);
                 }
 
-                var report = result.Value!;
-                WriteSolverAssemblyReport(report);
-                var lines = new List<string>
-                {
-                    report.Succeeded
-                        ? Locale.GetString("load-solvers-loaded")
-                        : Locale.GetString("load-solvers-failed")
-                };
-
-                lines.AddRange(report.Describe());
-                _solverAssemblyFeedback = new FeedbackLines(lines, !report.Succeeded);
                 RequestNextFrame();
-            });
+            },
+            failureAction: failureAction);
     }
 
-    private void WriteSolverAssemblyReport(SolverAssemblyLoadReport report)
+    private void WriteSolverAssemblyMessages(IReadOnlyList<(string Text, WorkbenchLogLevel Level)> lines)
     {
-        var level = report.Succeeded ? WorkbenchLogLevel.Info : WorkbenchLogLevel.Error;
-        foreach (string line in report.Describe())
+        foreach (var (line, level) in lines)
             WriteMessage(level, SolverAssemblySource, line);
     }
-
-    /// <summary>
-    ///     A dialog result of several lines in one color.
-    /// </summary>
-    private sealed record FeedbackLines(IReadOnlyList<string> Lines, bool IsError);
 }

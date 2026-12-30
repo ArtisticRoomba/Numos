@@ -32,7 +32,6 @@ message-project-remove-gas = Удалён газ { $name }.
 message-project-inject-gas-not-selected = Газ для впрыскивания не выбран.
 message-project-inject-gas = Впрыснуто { $moles } молей { $name } в ({ $pos }).
 message-project-inject-gas-failed = Не удалось впрыснуть газ: { $message }
-message-project-ignite-source-success = Подожжён воксель ({ $pos }) чанка { $chunk } при { $temperature } K.
 
 simulation-new-gas-name = Новый Газ
 

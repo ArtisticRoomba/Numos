@@ -87,7 +87,7 @@ public partial class SimulationViewer
         }
         catch (Exception ex)
         {
-            WriteException(Locale.GetString("imgui-layout-save-error"), ex);
+            WriteException(Locale.GetString("imgui-layout-autosave-error"), ex);
         }
     }
 

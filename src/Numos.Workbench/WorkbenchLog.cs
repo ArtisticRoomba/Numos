@@ -31,7 +31,13 @@ public sealed record WorkbenchLogEntry(
     string Source,
     string Message,
     string? Details,
-    long? Tick = null);
+    long? Tick = null)
+{
+    /// <summary>
+    ///     Gets the branch at the time of the entry, or <see langword="null" /> for entries outside a branch.
+    /// </summary>
+    public string? Branch { get; init; }
+}
 
 /// <summary>
 ///     A thread-safe log that keeps the 5000 most recent entries. Sessions write entries, and front ends read the
@@ -74,6 +80,17 @@ public sealed class WorkbenchLog
         string? details = null,
         long? tick = null)
     {
+        Write(level, source, message, details, tick, null);
+    }
+
+    internal void Write(
+        WorkbenchLogLevel level,
+        string source,
+        string message,
+        string? details,
+        long? tick,
+        string? branch)
+    {
         if (string.IsNullOrWhiteSpace(message))
             return;
 
@@ -84,7 +101,10 @@ public sealed class WorkbenchLog
             source,
             message.TrimEnd(),
             details,
-            tick);
+            tick)
+        {
+            Branch = branch
+        };
 
         lock (_sync)
         {

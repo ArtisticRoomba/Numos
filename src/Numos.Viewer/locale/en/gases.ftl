@@ -1,4 +1,4 @@
-blank-gas-registry = No gases yet. Add one before injecting.
+blank-gas-registry = No gases yet.
 add-gas-definition = Add gas definition
 new-gas-name = Name##new-gas
 new-gas-molar-cv = Molar Cv (J/(mol·K))##new-gas
@@ -40,7 +40,8 @@ message-project-remove-gas = Removed gas { $name }.
 message-project-inject-gas-not-selected = No gas selected for injection.
 message-project-inject-gas = Injected { $moles } mol of { $name } at ({ $pos }).
 message-project-inject-gas-failed = Could not inject gas: { $message }
-message-project-ignite-source-success = Queued ignition at { $temperature } K for voxel ({ $pos }) of chunk { $chunk }.
+message-project-ignition-queued = Queued ignition at { $temperature } K with a source volume of { $volume } m³ for voxel ({ $pos }) of chunk { $chunk }.
+message-project-ignite-source-skipped = Ignition skipped. Only air voxels can receive an ignition source.
 
 simulation-new-gas-name = New Gas
 message-gas-component-set = { $gas }: { $field } set to { $value }.

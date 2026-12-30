@@ -107,7 +107,7 @@ public sealed class AtmosSolverAttribute(string name) : Attribute
     ///     Gets or sets the keys of the solver configurations the stage reads, or <see langword="null" /> for none.
     /// </summary>
     /// <remarks>
-    ///     Tools use them to show the configurations' members with the stage, in the order listed here. Put the
+    ///     The Viewer links to these configurations from the stage's Properties, in the order listed here. Put the
     ///     primary configuration of the stage first. Several stages can name one key. Numos does not make sure that a
     ///     key is registered. A blank key, or a key that is in the list two times, is a compile error. See
     ///     <see cref="AtmosSolverDescriptor.Configurations" />.

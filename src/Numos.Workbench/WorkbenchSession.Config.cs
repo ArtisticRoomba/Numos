@@ -13,10 +13,7 @@ public sealed partial class WorkbenchSession
     /// </remarks>
     public void ApplyConfiguration()
     {
-        var world = RequireWorld();
-        ThrowIfInspecting();
-        world.SetAtmosConfig(Config!);
-        DefinitionRevision++;
+        ApplyConfigurationCore(null);
     }
 
     /// <summary>
@@ -50,16 +47,26 @@ public sealed partial class WorkbenchSession
     public bool TryApplyConfiguration(AtmosConfig candidate, out string? error)
     {
         ArgumentNullException.ThrowIfNull(candidate);
-        return TryApply(
-            () =>
-            {
-                var world = RequireWorld();
-                ThrowIfInspecting();
-                world.SetAtmosConfig(candidate);
-                DefinitionRevision++;
-                SyncConfigFromWorld();
-            },
-            out error);
+        return TryApply(() => ApplyConfigurationCore(candidate), out error);
+    }
+
+    private bool ApplyConfigurationCore(AtmosConfig? candidate, List<string>? changes = null)
+    {
+        var world = RequireWorld();
+        ThrowIfInspecting();
+        var before = world.Config;
+        bool changed = world.SetAtmosConfig(candidate ?? Config!);
+        DefinitionRevision++;
+        if (candidate is not null)
+            SyncConfigFromWorld();
+
+        if (changed)
+        {
+            Action<string> report = changes == null ? message => Info(message) : changes.Add;
+            DescribeConfigurationChanges(before, world.Config, report);
+        }
+
+        return changed;
     }
 
     private bool TryApply(Action apply, out string? error)
@@ -68,22 +75,24 @@ public sealed partial class WorkbenchSession
         {
             apply();
             error = null;
-            Info("Applied the atmosphere configuration.");
             return true;
         }
-        catch (KeyNotFoundException exception)
+        catch (Exception exception) when (IsConfigurationRejection(exception))
         {
-            // Gas reactions resolve their species by name when the config is captured.
-            error = $"a gas reaction still refers to a gas that would not be registered ({exception.Message})";
-            Failed("Could not apply the atmosphere configuration", exception);
+            error = DescribeConfigurationRejection(exception);
+            Failed("Could not apply the atmosphere configuration", exception, error);
             return false;
         }
-        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
-        {
-            error = exception.Message;
-            Failed("Could not apply the atmosphere configuration", exception);
-            return false;
-        }
+    }
+
+    private static bool IsConfigurationRejection(Exception exception) =>
+        exception is ArgumentException or InvalidOperationException or KeyNotFoundException;
+
+    private static string DescribeConfigurationRejection(Exception exception)
+    {
+        return exception is KeyNotFoundException
+            ? $"a gas reaction still refers to a gas that would not be registered ({exception.Message})"
+            : exception.Message;
     }
 
     /// <summary>
@@ -107,13 +116,17 @@ public sealed partial class WorkbenchSession
             throw;
         }
 
-        if (TryApplyConfiguration(out string? error))
-            return;
-
-        restore();
-        var rejected = new ConfigurationRejectedException($"Could not {description}: {error}", error!);
-        Failed("Configuration rejected", rejected);
-        throw rejected;
+        try
+        {
+            ApplyConfiguration();
+        }
+        catch (Exception exception) when (IsConfigurationRejection(exception))
+        {
+            restore();
+            string reason = DescribeConfigurationRejection(exception);
+            Failed($"Could not {description}", exception, reason);
+            throw new ConfigurationRejectedException($"Could not {description}: {reason}", reason);
+        }
     }
 
     /// <summary>
@@ -142,8 +155,6 @@ public sealed partial class WorkbenchSession
                 ResetSolverConfigurations(config.SolverConfigurations);
             },
             "reset the settings");
-
-        Info("Reset every AtmosConfig setting to the library defaults.");
     }
 
     /// <summary>
@@ -211,9 +222,7 @@ public sealed partial class WorkbenchSession
             throw;
         }
 
-        int gasId = config.GasRegistry.Count - 1;
-        Info($"Added gas {name} with ID {gasId}.");
-        return gasId;
+        return config.GasRegistry.Count - 1;
     }
 
     private static string? FindRangeError(GasComponentEntry[] entries)
@@ -274,7 +283,6 @@ public sealed partial class WorkbenchSession
             }
 
             ApplyConfigChange(c => c.GasRegistry.RemoveAt(gasId), $"remove {name}");
-            Info($"Removed gas {name}.");
         }
         catch (Exception exception) when (exception is not ConfigurationRejectedException)
         {

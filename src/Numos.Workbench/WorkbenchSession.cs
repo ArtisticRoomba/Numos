@@ -283,8 +283,9 @@ public sealed partial class WorkbenchSession : IDisposable
             LayoutName = layout.Name;
             world = null;
             Info(
-                $"Created project '{ProjectName}' with chunk size {options.ChunkWidth} x {options.ChunkHeight} x " +
-                $"{options.ChunkDepth} and {config.GasRegistry.Count} gases.");
+                $"Created project '{ProjectName}' with solver layout '{layout.Name}' at {World!.TickRate} Hz, " +
+                $"chunk size {options.ChunkWidth} x {options.ChunkHeight} x {options.ChunkDepth}, and " +
+                (config.GasRegistry.Count == 1 ? "1 gas." : $"{config.GasRegistry.Count} gases."));
         }
         catch (Exception exception)
         {
@@ -374,25 +375,29 @@ public sealed partial class WorkbenchSession : IDisposable
         DefinitionRevision++;
     }
 
-    private void Info(string message)
+    private void Info(string message, string? details = null)
     {
-        Log.Write(WorkbenchLogLevel.Info, LogSource, message, null, World?.TickCount);
+        WriteProjectLog(WorkbenchLogLevel.Info, LogSource, message, details);
     }
 
     private void Warn(string message)
     {
-        Log.Write(WorkbenchLogLevel.Warn, LogSource, message, null, World?.TickCount);
+        WriteProjectLog(WorkbenchLogLevel.Warn, LogSource, message);
     }
 
-    private void Failed(string action, Exception exception)
+    private void Failed(string action, Exception exception, string? reason = null)
     {
         FailureCount++;
-        Log.Write(
+        WriteProjectLog(
             WorkbenchLogLevel.Error,
             LogSource,
-            $"{action}: {exception.Message}",
-            exception.ToString(),
-            World?.TickCount);
+            $"{action}: {reason ?? exception.Message}",
+            exception.ToString());
+    }
+
+    internal void WriteProjectLog(WorkbenchLogLevel level, string source, string message, string? details = null)
+    {
+        Log.Write(level, source, message, details, World?.TickCount, Branches?.SelectedBranchName);
     }
 
     /// <summary>

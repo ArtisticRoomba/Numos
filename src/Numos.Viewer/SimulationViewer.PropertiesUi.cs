@@ -104,7 +104,18 @@ public partial class SimulationViewer
             return;
         }
 
-        ImGui.TextUnformatted($"{info.Icon} {node?.Label ?? kind}");
+        string title = $"{info.Icon} {node?.Label ?? kind}";
+        if (id.Kind == TreeNodeKind.SolverStage)
+            title = WrapStageLabel(title, ImGui.GetContentRegionAvail().X);
+
+        if (id.Kind == TreeNodeKind.SolverConfiguration)
+        {
+            ImGuiExtensions.TextWrappedUnformatted(title);
+            ImGui.Separator();
+            return;
+        }
+
+        ImGui.TextUnformatted(title);
         if (node != null && node.Mixture == null && !string.Equals(node.Label, kind, StringComparison.OrdinalIgnoreCase) &&
             !node.Label.StartsWith(kind + " ", StringComparison.OrdinalIgnoreCase) && FitsOnLine(ImGui.CalcTextSize(kind).X))
         {
@@ -152,9 +163,10 @@ public partial class SimulationViewer
             case TreeNodeKind.SolverStage:
                 DrawSolverStageSummary(node);
                 if (node.Stage != null)
+                {
                     RenderSolverStageDetails(node.Stage, inspecting);
-
-                DrawFeedback(_document.SolverFeedback);
+                    DrawSolverFeedback(node.Stage);
+                }
                 break;
             case TreeNodeKind.Gases:
                 RenderProjectGasControls(inspecting, focus == PropertiesForm.NewGas);
@@ -175,11 +187,17 @@ public partial class SimulationViewer
                 DrawMixtureProperties(node, inspecting);
                 break;
             case TreeNodeKind.AtmosConfiguration:
-                if (IsInspecting)
-                    ClearConfigurationDrafts();
-
+            case TreeNodeKind.SolverConfiguration:
                 if (_document.ConfigDraft.Value is { } config)
-                    RenderAtmosConfigEditor(config, inspecting);
+                {
+                    if (IsInspecting)
+                        ClearConfigurationDrafts();
+
+                    if (node.Id.Kind == TreeNodeKind.AtmosConfiguration)
+                        RenderAtmosConfigEditor(config, inspecting);
+                    else
+                        RenderSolverConfigurationEditor(config, node, inspecting);
+                }
 
                 break;
             case TreeNodeKind.Timeline:
@@ -1048,7 +1066,7 @@ public partial class SimulationViewer
         }
 
         DrawTimelineError();
-        ImGui.BeginDisabled(IsBusy || current);
+        ImGui.BeginDisabled(IsTimelineNavigationBlocked || current);
         if (ImGui.Button(Locale.GetString("properties-switch-branch")))
             SelectTimelineBranch(branchId);
 
@@ -1079,7 +1097,7 @@ public partial class SimulationViewer
         }
 
         DrawTimelineError();
-        ImGui.BeginDisabled(IsBusy);
+        ImGui.BeginDisabled(IsTimelineNavigationBlocked);
         if (ImGui.Button(Locale.GetString("properties-seek-checkpoint")))
             SeekTimelinePosition(position);
 

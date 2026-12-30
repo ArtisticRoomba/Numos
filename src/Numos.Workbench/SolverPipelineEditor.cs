@@ -207,8 +207,8 @@ public static class SolverPipelineEditor
         if (first.Name != null && first.Interval != consumer.Interval)
         {
             warnings.Add(
-                $"{producer} runs every {first.Interval} ticks and {consumer.Name} every {consumer.Interval}. " +
-                "They pass data to each other, so give them the same interval.");
+                $"The interval for '{producer}' is {TickCount(first.Interval)} and for '{consumer.Name}' it is " +
+                $"{TickCount(consumer.Interval)}. Set both to the same interval.");
         }
     }
 
@@ -253,4 +253,64 @@ public static class SolverPipelineEditor
 
         return result;
     }
+
+    internal static string DescribeChanges(
+        IReadOnlyList<AtmosWorldSolverStep> before, IReadOnlyList<AtmosWorldSolverStep> after)
+    {
+        var oldByName = before.ToDictionary(static stage => stage.Name, StringComparer.Ordinal);
+        var newNames = after.Select(static stage => stage.Name).ToHashSet(StringComparer.Ordinal);
+        var changes = new List<string>();
+        foreach (var stage in before)
+        {
+            if (!newNames.Contains(stage.Name))
+                changes.Add($"Removed '{stage.Name}'.");
+        }
+
+        for (int index = 0; index < after.Count; index++)
+        {
+            var stage = after[index];
+            if (!oldByName.TryGetValue(stage.Name, out var old))
+            {
+                changes.Add(DescribeAddition(stage, index));
+                continue;
+            }
+
+            if (stage.IsEnabled != old.IsEnabled)
+                changes.Add($"{(stage.IsEnabled ? "Enabled" : "Disabled")} '{stage.Name}'.");
+            if (stage.Interval != old.Interval)
+                changes.Add(DescribeInterval(stage.Name, old.Interval, stage.Interval));
+        }
+
+        string[] oldOrder = before.Where(stage => newNames.Contains(stage.Name)).Select(static stage => stage.Name).ToArray();
+        string[] newOrder = after.Where(stage => oldByName.ContainsKey(stage.Name)).Select(static stage => stage.Name).ToArray();
+        if (!oldOrder.SequenceEqual(newOrder))
+        {
+            int first = 0;
+            while (oldOrder[first] == newOrder[first])
+                first++;
+
+            int last = oldOrder.Length - 1;
+            while (oldOrder[last] == newOrder[last])
+                last--;
+
+            changes.Add(last == first + 1
+                ? $"Reordered '{newOrder[first]}' to come before '{newOrder[last]}'."
+                : $"New order for existing stages: {string.Join(", ", newOrder.Select(static name => $"'{name}'"))}.");
+        }
+
+        return string.Join(" ", changes);
+    }
+
+    internal static string DescribeAddition(AtmosWorldSolverStep stage, int index)
+    {
+        string state = stage.IsEnabled ? "enabled" : "disabled";
+        return $"Added '{stage.Name}' at position {index + 1} ({state}, interval {TickCount(stage.Interval)}).";
+    }
+
+    internal static string DescribeInterval(string name, int before, int after)
+    {
+        return $"Changed the interval for '{name}' from {TickCount(before)} to {TickCount(after)}.";
+    }
+
+    internal static string TickCount(int ticks) => ticks == 1 ? "1 tick" : $"{ticks} ticks";
 }

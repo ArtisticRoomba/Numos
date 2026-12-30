@@ -20,7 +20,7 @@ public partial class SimulationViewer
     {
         IReadOnlyList<AtmosWorldSolverStep> steps = _frame.SolverSteps;
         string? selectedStage = GetSelectedSolverStage();
-        DrawFeedback(_document.SolverFeedback);
+        DrawSolverFeedback();
 
         IReadOnlyList<AtmosWorldSolverLayoutEntry>? pendingLayout = null;
         (string Name, bool Enabled)? pendingToggle = null;
@@ -82,7 +82,7 @@ public partial class SimulationViewer
                     ImGui.BeginDisabled(inspecting);
                     ImGui.SetNextItemWidth(compact ? Math.Min(intervalWidth, ImGui.GetContentRegionAvail().X) : -1f);
                     ImGui.InputInt("##interval", ref interval, 0, 0);
-                    if (ImGui.IsItemDeactivatedAfterEdit() && interval >= 1 && interval != step.Interval)
+                    if (!inspecting && ImGui.IsItemDeactivatedAfterEdit() && interval >= 1 && interval != step.Interval)
                         pendingInterval = (step.Name, interval);
 
                     ImGui.EndDisabled();
@@ -135,11 +135,7 @@ public partial class SimulationViewer
             RunSolverEdit(session => session.SetSolverLayout(layoutChange));
 
         foreach (string warning in SolverPipelineEditor.GetWarnings(steps))
-        {
-            ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.Caution);
-            ImGuiExtensions.TextWrappedUnformatted(warning);
-            ImGui.PopStyleColor();
-        }
+            DrawSolverNotice(warning, ValueState.Warning);
 
         ImGui.Separator();
         RenderSolverAddStage(steps, inspecting, focusAddStage);
@@ -168,13 +164,9 @@ public partial class SimulationViewer
         return wrapped?.Append(label.AsSpan(start)).ToString() ?? label;
     }
 
-    /// <summary>
-    ///     Draws a stage's name, description, and settings at the full panel width.
-    /// </summary>
     private void RenderSolverStageDetails(string name, bool inspecting)
     {
         ImGui.Separator();
-        ImGui.TextUnformatted(name);
         ImGui.PushStyleColor(ImGuiCol.Text, ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled]);
         ImGuiExtensions.TextWrappedUnformatted(SolverPipelineEditor.Describe(name));
         ImGui.PopStyleColor();
@@ -185,12 +177,31 @@ public partial class SimulationViewer
             ? descriptor.Configurations
             : [];
 
-        RenderSolverConfigurations(configurations, inspecting);
-        if (configurations.Contains(ReactionDefinitions.ConfigurationKey) &&
-            ImGui.SmallButton(Locale.GetString("solver-edit-reactions")))
-            SelectTreeNode(TreeNodeId.Reactions);
-
+        RenderSolverConfigurationLinks(configurations);
         RenderSolverState(name, inspecting, configurations.Count == 0);
+    }
+
+    private void RenderSolverConfigurationLinks(IReadOnlyList<string> keys)
+    {
+        if (keys.Count == 0)
+            return;
+
+        ImGui.SeparatorText(Locale.GetString("tree-kind-atmos-configuration"));
+        foreach (string key in keys)
+        {
+            var id = TreeNodeId.ForSolverConfiguration(key);
+            if (!_document.Tree.TryGetNode(id, out var node))
+            {
+                ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("config-section-no-members", ("key", key)));
+                continue;
+            }
+
+            ImGui.PushID(key);
+            if (ImGuiExtensions.SelectableText($"{Icons.ChevronRight} {node.Label}"))
+                SelectTreeNode(id);
+
+            ImGui.PopID();
+        }
     }
 
     /// <summary>
@@ -272,6 +283,9 @@ public partial class SimulationViewer
     /// </summary>
     private void RenderSolverState(string stage, bool inspecting, bool always)
     {
+        if (IsPipelineInteractionBlocked)
+            return;
+
         var draft = _document.SolverState;
         if (draft.TryBeginRefresh(stage, SolverStateVersion.From(_frame), ImGui.GetTime(), out int request))
         {
@@ -345,20 +359,11 @@ public partial class SimulationViewer
             {
                 if (result.Exception is { } exception)
                 {
-                    _document.SolverFeedback = null;
                     draft.FailEdit(stage, DescribeFailure(exception));
                     return;
                 }
 
-                var applied = result.Value!;
-                draft.ApplyEdit(stage, applied);
-                _document.SolverFeedback = new FeedbackMessage(
-                    Locale.GetString(
-                        "solver-state-set-feedback",
-                        ("member", applied.Name),
-                        ("stage", stage),
-                        ("value", applied.Unit is { } unit ? $"{applied.Text} ({unit})" : applied.Text)),
-                    false);
+                draft.ApplyEdit(stage, result.Value!);
             });
     }
 
@@ -406,7 +411,7 @@ public partial class SimulationViewer
             RunSolverEdit(session =>
                 SolverPipelineEditor.Add(session.GetSolverSteps(), stage, session.LayoutName) is { } layout
                     ? session.SetSolverLayout(layout)
-                    : new SolverEditResult(false, $"{stage} is already in use.", WorkbenchLogLevel.Warn));
+                    : session.AddSolver(stage));
         }
 
         ImGui.EndDisabled();
@@ -441,7 +446,10 @@ public partial class SimulationViewer
         if (ImGui.Button(Locale.GetString("common-reset-to-defaults")))
             RunSolverEdit(static session => session.ResetSolvers());
 
-        ImGuiExtensions.ItemTooltip(Locale.GetString("solver-reset-tooltip"));
+        ImGuiExtensions.ItemTooltip(Locale.GetString(
+            steps.Any(static step => step.Kind != AtmosWorldSolverKind.Catalog)
+                ? "solver-reset-host-tooltip"
+                : "solver-reset-tooltip"));
         ImGui.EndDisabled();
     }
 
@@ -468,16 +476,29 @@ public partial class SimulationViewer
         return pressed;
     }
 
-    /// <summary>
-    ///     Sends one solver edit and shows its logged message as feedback, so the panel and Messages agree.
-    /// </summary>
-    /// <param name="edit">Runs on the host thread. It must capture only copied values.</param>
-    private void RunSolverEdit(Func<WorkbenchSession, SolverEditResult> edit)
+    private void RunSolverEdit(Func<WorkbenchSession, SolverEditResult> edit, string? stage = null)
     {
         Send(
             edit,
-            result => _document.SolverFeedback = result.Exception is { } exception
-                ? new FeedbackMessage(DescribeFailure(exception), true)
-                : new FeedbackMessage(result.Value.Message, result.Value.Level >= WorkbenchLogLevel.Warn));
+            result => _document.SolverFeedback = result switch
+            {
+                { Exception: { } exception } => (stage, DescribeFailure(exception), ValueState.Error),
+                { Value.Level: WorkbenchLogLevel.Warn } => (stage, result.Value.Message, ValueState.Warning),
+                { Value.Level: >= WorkbenchLogLevel.Error } => (stage, result.Value.Message, ValueState.Error),
+                _ => null
+            });
+    }
+
+    private void DrawSolverFeedback(string? stage = null)
+    {
+        if (_document.SolverFeedback is { } feedback && (stage == null || stage == feedback.Stage))
+            DrawSolverNotice(feedback.Message, feedback.State);
+    }
+
+    private static void DrawSolverNotice(string message, ValueState state)
+    {
+        ImGuiExtensions.StateIcon(state);
+        ImGui.SameLine();
+        ImGuiExtensions.TextWrappedUnformatted(message);
     }
 }

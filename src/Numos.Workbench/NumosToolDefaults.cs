@@ -116,7 +116,7 @@ public static class NumosToolDefaults
                 continue;
 
             var current = SolverPipelineEditor.ToLayout(session.GetSolverSteps());
-            result = session.SetSolverLayout(NumosLayouts.ConvertTransportModel(current, model));
+            result = session.ApplySolverLayout(NumosLayouts.ConvertTransportModel(current, model), model.ToString());
             return true;
         }
 
@@ -237,13 +237,13 @@ public static class NumosToolDefaults
         bool advection = IsRunning(steps, NumosStages.Advection);
         bool boundary = IsRunning(steps, NumosStages.BoundaryFlow);
         if (!euler && !advection)
-            warnings.Add("No enabled stage moves gas between voxels. Enable euler-flow or advection.");
+            warnings.Add("Neither euler-flow nor advection is enabled. Enable one for gas flow within chunks.");
 
         if (euler && advection)
-            warnings.Add("Both euler-flow and advection are enabled. Gas moves twice per tick.");
+            warnings.Add("Both euler-flow and advection are enabled. Disable one to use a single transport model.");
 
         if (boundary && !advection)
-            warnings.Add("boundary-flow is enabled without advection. Euler-flow already crosses chunk faces.");
+            warnings.Add("boundary-flow needs advection. Enable advection or disable boundary-flow.");
     }
 
     private static bool IsRunning(IReadOnlyList<AtmosWorldSolverStep> steps, string name)

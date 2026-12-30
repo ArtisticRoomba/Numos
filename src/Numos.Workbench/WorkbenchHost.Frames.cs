@@ -21,6 +21,21 @@ public sealed partial class WorkbenchHost
     private long _windowTick;
     private long _windowTimestamp;
 
+    private void PublishSolverPosition(AtmosWorldStageBoundary? last, bool inFlight)
+    {
+        _solverPipeline = last is { } boundary
+            ? new WorkbenchSolverPipelinePosition(
+                boundary.Tick, boundary.StageNames, boundary.CompletedStageIndex, inFlight)
+            : null;
+
+        // Several stages can change mixtures or the next tick's schedule at the same completed tick count.
+        _cache.MixtureKey = null;
+        _cache.GasTotalTimestamp = null;
+        _cache.DefinitionRevision = long.MinValue;
+        Interlocked.Exchange(ref _frameRequested, 1);
+        PublishIfRequested();
+    }
+
     private void PublishIfRequested()
     {
         if (Interlocked.Exchange(ref _frameRequested, 0) == 0)
@@ -195,6 +210,7 @@ public sealed partial class WorkbenchHost
             Simulations = cache.SimulationFrames,
             LinkSets = cache.LinkSets,
             SolverSteps = cache.SolverSteps,
+            SolverPipeline = _solverPipeline,
             Gases = cache.Gases,
             Reactions = cache.Reactions,
             Mixtures = cache.Mixtures,
@@ -323,7 +339,10 @@ public sealed partial class WorkbenchHost
         }
 
         cache.Snapshots = map;
-        IReadOnlyList<WorkbenchStageDiagnostic> diagnostics = NumosToolDefaults.GetStageDiagnostics(simulation);
+        // A suspended grid skips all stages. Its solver data is inaccessible until the tick returns.
+        IReadOnlyList<WorkbenchStageDiagnostic> diagnostics = simulation.IsSuspended && _solverPipeline is { IsInFlight: true }
+            ? cache.Frame?.StageDiagnostics ?? []
+            : NumosToolDefaults.GetStageDiagnostics(simulation);
         if (cache.Frame?.StageDiagnostics is { } previous && previous.SequenceEqual(diagnostics))
             diagnostics = previous;
 

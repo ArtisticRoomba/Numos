@@ -45,7 +45,8 @@ namespace Numos.Workbench;
 public sealed partial class WorkbenchHost : IDisposable
 {
     /// <summary>
-    ///     The <see cref="WorkbenchFrame.BusyLabel" /> while a <see cref="Step" /> ticks the live head.
+    ///     The <see cref="WorkbenchFrame.BusyLabel" /> while <see cref="Step" /> or
+    ///     <see cref="StepSolverPipeline" /> advances the live head.
     /// </summary>
     public const string AdvanceJobLabel = "advance";
 
@@ -170,6 +171,7 @@ public sealed partial class WorkbenchHost : IDisposable
                 return;
 
             _disposed = true;
+            CancelPendingSolverSteps(new ObjectDisposedException(nameof(WorkbenchHost)));
         }
 
         _stopping = true;
@@ -181,7 +183,7 @@ public sealed partial class WorkbenchHost : IDisposable
             command.Cancel(this, disposed);
 
         if (_advance != null)
-            FinishAdvance(disposed);
+            FinishAdvance(disposed, "The session closed.");
 
         _session.Dispose();
 
@@ -205,8 +207,14 @@ public sealed partial class WorkbenchHost : IDisposable
     /// <exception cref="ObjectDisposedException">The host has been disposed.</exception>
     public void Submit<T>(Func<WorkbenchSession, T> work, Action<HostResult<T>>? onComplete = null)
     {
+        SubmitWithFailureAction(work, onComplete, null);
+    }
+
+    internal void SubmitWithFailureAction<T>(
+        Func<WorkbenchSession, T> work, Action<HostResult<T>>? onComplete, string? failureAction)
+    {
         ArgumentNullException.ThrowIfNull(work);
-        Enqueue(new WorkCommand<T>((session, _) => work(session), onComplete, null));
+        Enqueue(new WorkCommand<T>((session, _) => work(session), onComplete, null, failureAction));
     }
 
     /// <summary>
@@ -232,7 +240,7 @@ public sealed partial class WorkbenchHost : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(label);
         ArgumentNullException.ThrowIfNull(work);
-        Enqueue(new WorkCommand<T>(work, onComplete, label));
+        Enqueue(new WorkCommand<T>(work, onComplete, label, null));
     }
 
     /// <summary>
@@ -250,6 +258,7 @@ public sealed partial class WorkbenchHost : IDisposable
                     work(session);
                     return true;
                 },
+                null,
                 null,
                 null));
     }
@@ -317,11 +326,11 @@ public sealed partial class WorkbenchHost : IDisposable
     }
 
     /// <summary>
-    ///     Stops <see cref="Run" /> and any <see cref="Step" /> in progress.
+    ///     Stops <see cref="Run" /> and any step in progress.
     /// </summary>
     /// <remarks>
     ///     The command runs in submission order, between two ticks. No tick runs after it until the next
-    ///     <see cref="Run" /> or <see cref="Step" />.
+    ///     <see cref="Run" />, <see cref="Step" />, or <see cref="StepSolverPipeline" />.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The host has been disposed.</exception>
     public void Pause()
@@ -374,6 +383,7 @@ public sealed partial class WorkbenchHost : IDisposable
         lock (_submitGate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            CancelPendingSolverSteps();
             Interlocked.Exchange(ref _pendingSeek, new PendingSeek((long)tick, Interlocked.Read(ref _projectEpoch)));
             _wake.Set();
         }
@@ -385,11 +395,11 @@ public sealed partial class WorkbenchHost : IDisposable
     /// <param name="fields">The chunk snapshot fields the front end draws.</param>
     /// <param name="gasTotals">
     ///     Whether to fill <see cref="WorkbenchSimulationFrame.GasTotal" />. The host sums gas only while requests ask
-    ///     for it, at most every 0.5 s of wall time, and copies gas fields only on the frames that sum.
+    ///     for it, at each solver step and otherwise at most every 0.5 s of wall time.
     /// </param>
     /// <remarks>
-    ///     The host publishes at most one frame per request, after its current batch of ticks. A host nobody asks
-    ///     builds no frames, so a hidden or paused front end costs nothing. Call this once per UI frame. A request
+    ///     The host publishes at most one frame per request, after its current batch of ticks or while paused
+    ///     at a stage. A solver step also requests a frame when it stops. Call this once per UI frame. A request
     ///     without <paramref name="gasTotals" /> drops the totals, and the next request with it sums at once.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The host has been disposed.</exception>
@@ -410,6 +420,7 @@ public sealed partial class WorkbenchHost : IDisposable
         lock (_submitGate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            CancelPendingSolverSteps();
             _commands.Enqueue(command);
             _wake.Set();
         }
@@ -451,10 +462,10 @@ public sealed partial class WorkbenchHost : IDisposable
                 if (fault != lastFault)
                 {
                     lastFault = fault;
-                    Log.Write(
+                    _session.WriteProjectLog(
                         WorkbenchLogLevel.Error,
                         LogSource,
-                        $"The simulation host stopped running after an error: {exception.Message}",
+                        $"The simulation is paused after an error: {exception.Message}",
                         exception.ToString());
                 }
 
@@ -479,6 +490,11 @@ public sealed partial class WorkbenchHost : IDisposable
         {
             command.Execute(this, _session.FailureCount);
             CheckProject();
+            if (_solverPipeline != null && (_running || _advance != null ||
+                _session.World?.TickCount != _solverPipeline.Tick ||
+                _cache.DefinitionRevision != _session.DefinitionRevision ||
+                _cache.TimelineRevision != _session.TimelineRevision))
+                _solverPipeline = null;
         }
 
         if (_stopping)
@@ -492,6 +508,7 @@ public sealed partial class WorkbenchHost : IDisposable
 
         long target = pending.Tick;
 
+        _solverPipeline = null;
         long failures = _session.FailureCount;
         BeginBusy(SeekJobLabel);
         try
@@ -516,6 +533,17 @@ public sealed partial class WorkbenchHost : IDisposable
     /// <returns>How long the loop can wait for a signal before the next batch is due.</returns>
     private TimeSpan Advance()
     {
+        if (TryTakeSolverStep() is { } request)
+        {
+            if (!_running && _advance == null && !_session.IsInspecting && _session.World is { } live &&
+                request.Mode != WorkbenchSolverStepMode.FullRound)
+                RunSolverStep(live, request);
+            else
+                CompleteSolverStep(request, null);
+
+            return TimeSpan.Zero;
+        }
+
         if (_advance != null)
         {
             RunAdvance();
@@ -548,16 +576,16 @@ public sealed partial class WorkbenchHost : IDisposable
                 break;
 
             _accumulator = Math.Max(0d, _accumulator - step);
-            long failures = _session.FailureCount;
             try
             {
                 _session.TickLive(false);
             }
             catch (Exception exception)
             {
-                // The session logs a failure of the tick itself. A failure before that is logged here.
-                LogFailure(exception, failures);
                 StopRunning();
+                _session.WriteProjectLog(
+                    WorkbenchLogLevel.Error, LogSource,
+                    $"Paused simulation at tick {world.TickCount}: {exception.Message}", exception.ToString());
                 return Timeout.InfiniteTimeSpan;
             }
 
@@ -627,21 +655,22 @@ public sealed partial class WorkbenchHost : IDisposable
                 return;
             }
 
-            long failures = _session.FailureCount;
+            var world = _session.World!;
+            long before = world.TickCount;
             try
             {
                 _session.TickLive(true);
             }
             catch (Exception exception)
             {
-                // The session logs a failure of the tick itself. A failure before that, such as a missing world,
-                // is logged here.
-                LogFailure(exception, failures);
+                job.Done += world.TickCount - before;
+                job.LastTick = world.TickCount;
                 FinishAdvance(exception);
                 return;
             }
 
             job.Done++;
+            job.LastTick = world.TickCount;
             if (Stopwatch.GetElapsedTime(start).TotalSeconds >= BatchBudgetSeconds)
                 return;
         }
@@ -691,7 +720,7 @@ public sealed partial class WorkbenchHost : IDisposable
         }
         else
         {
-            _advance = new AdvanceJob(count, Stopwatch.GetTimestamp());
+            _advance = new AdvanceJob(count, Stopwatch.GetTimestamp(), world.TickCount, _session.Branches?.SelectedBranchName);
         }
 
         if (onComplete != null)
@@ -730,19 +759,32 @@ public sealed partial class WorkbenchHost : IDisposable
             Complete(() => onComplete(result));
     }
 
-    private void FinishAdvance(Exception? error)
+    private void FinishAdvance(Exception? error, string? stopReason = null)
     {
         var job = _advance!;
         _advance = null;
         long tick = _session.World?.TickCount ?? 0;
-        if (error == null && job.Total > 1)
+        if (stopReason != null)
+        {
+            Log.Write(WorkbenchLogLevel.Info, LogSource,
+                $"Stopped after {job.Done} of {job.Total} ticks at tick {job.LastTick}. {stopReason}",
+                null, job.LastTick, job.Branch);
+        }
+        else if (error != null)
+        {
+            Log.Write(
+                WorkbenchLogLevel.Error, LogSource,
+                $"Step stopped at tick {job.LastTick} after completing {job.Done} of {job.Total} ticks: {error.Message}",
+                error.ToString(), job.LastTick, job.Branch);
+        }
+        else if (job.Total > 1)
         {
             double seconds = Stopwatch.GetElapsedTime(job.StartTimestamp).TotalSeconds;
             string message = job.Done == job.Total
-                ? $"Advanced {job.Total} ticks to tick {tick} in {seconds:F2} s."
-                : $"Stopped after {job.Done} of {job.Total} ticks at tick {tick}.";
+                ? $"Advanced {job.Total} ticks to tick {job.LastTick} in {seconds:F2} s."
+                : $"Stopped after {job.Done} of {job.Total} ticks at tick {job.LastTick}.";
 
-            Log.Write(WorkbenchLogLevel.Info, LogSource, message, null, tick);
+            Log.Write(WorkbenchLogLevel.Info, LogSource, message, null, job.LastTick, job.Branch);
         }
 
         var result = new HostResult<long>(error == null ? tick : 0, error);
@@ -766,20 +808,22 @@ public sealed partial class WorkbenchHost : IDisposable
         _accumulator = 0d;
         _cache = new FrameCache();
         if (_advance != null)
-            FinishAdvance(new InvalidOperationException("The project changed before the step finished."));
+        {
+            const string reason = "The project changed before the step finished.";
+            FinishAdvance(new InvalidOperationException(reason), reason);
+        }
     }
 
-    private void LogFailure(Exception exception, long failuresBefore)
+    private void LogFailure(Exception exception, long failuresBefore, string? action = null)
     {
         if (_session.FailureCount != failuresBefore)
             return;
 
-        Log.Write(
+        _session.WriteProjectLog(
             WorkbenchLogLevel.Error,
             LogSource,
-            $"A host command failed: {exception.Message}",
-            exception.ToString(),
-            _session.World?.TickCount);
+            $"{action ?? "A host command failed"}: {exception.Message}",
+            exception.ToString());
     }
 
     private abstract class HostCommand
@@ -792,7 +836,8 @@ public sealed partial class WorkbenchHost : IDisposable
     private sealed class WorkCommand<T>(
         Func<WorkbenchSession, Action<double>, T> work,
         Action<HostResult<T>>? onComplete,
-        string? label) : HostCommand
+        string? label,
+        string? failureAction) : HostCommand
     {
         public override void Execute(WorkbenchHost host, long failuresBefore)
         {
@@ -806,7 +851,7 @@ public sealed partial class WorkbenchHost : IDisposable
             }
             catch (Exception exception)
             {
-                host.LogFailure(exception, failuresBefore);
+                host.LogFailure(exception, failuresBefore, failureAction);
                 result = new HostResult<T>(default, exception);
             }
             finally
@@ -843,10 +888,12 @@ public sealed partial class WorkbenchHost : IDisposable
 
     private sealed record PendingSeek(long Tick, long Epoch);
 
-    private sealed class AdvanceJob(long total, long startTimestamp)
+    private sealed class AdvanceJob(long total, long startTimestamp, long startTick, string? branch)
     {
         public long Total { get; set; } = total;
         public long Done { get; set; }
+        public long LastTick { get; set; } = startTick;
+        public string? Branch { get; } = branch;
         public long StartTimestamp { get; } = startTimestamp;
         public List<Action<HostResult<long>>> Callbacks { get; } = [];
     }

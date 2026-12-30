@@ -1,12 +1,9 @@
 using Numos.CoreSim;
-using Numos.CoreSim.State;
 
 namespace Numos.Workbench;
 
 public sealed partial class WorkbenchSession
 {
-    private static readonly SolverConfigurationTypes ConfigurationTypes = new();
-
     /// <summary>
     ///     Reads the <see cref="AtmosConfig" /> members of the project's configuration, in declaration order.
     /// </summary>
@@ -48,7 +45,6 @@ public sealed partial class WorkbenchSession
             {
                 WorkbenchStateMember result = null!;
                 ApplyConfigChange(c => result = AtmosConfigEditor.SetAtmosConfigMember(c, member, value), $"set {member}");
-                Info($"Set '{member}' of the atmosphere configuration to {result.Text}.");
                 return result;
             });
     }
@@ -105,7 +101,6 @@ public sealed partial class WorkbenchSession
                     c => result = AtmosConfigEditor.SetSolverConfigurationMember(c, key, member, value),
                     $"set {member} of {key}");
 
-                Info($"Set '{member}' of solver configuration '{key}' to {result.Text}.");
                 return result;
             });
     }
@@ -139,7 +134,6 @@ public sealed partial class WorkbenchSession
                     return false;
 
                 ApplyConfigChange(c => AtmosConfigEditor.ResetSolverConfiguration(c, key), $"reset {key}");
-                Info($"Reset solver configuration '{key}' to its defaults.");
                 return true;
             });
     }
@@ -191,7 +185,6 @@ public sealed partial class WorkbenchSession
                 string gas = AtmosConfigEditor.RequireGas(RequireConfig(), gasId);
                 WorkbenchComponentState result = null!;
                 ApplyConfigChange(c => result = AtmosConfigEditor.AddGasComponent(c, gasId, key), $"add {key} to {gas}");
-                Info($"Added gas component '{key}' to {gas}.");
                 return result;
             });
     }
@@ -234,7 +227,6 @@ public sealed partial class WorkbenchSession
                     c => result = AtmosConfigEditor.SetGasComponentMember(c, gasId, key, member, value),
                     $"set {member} of {key} on {gas}");
 
-                Info($"Set '{member}' of gas component '{key}' on {gas} to {result.Text}.");
                 return result;
             });
     }
@@ -265,7 +257,6 @@ public sealed partial class WorkbenchSession
                     return false;
 
                 ApplyConfigChange(c => AtmosConfigEditor.RemoveGasComponent(c, gasId, key), $"remove {key} from {gas}");
-                Info($"Removed gas component '{key}' from {gas}.");
                 return true;
             });
     }
@@ -299,7 +290,6 @@ public sealed partial class WorkbenchSession
             () =>
             {
                 ApplyConfigChange(c => AtmosConfigEditor.Apply(c, edits), description);
-                Info($"Applied {edits.Count} configuration edits: {description}.");
                 return true;
             });
     }

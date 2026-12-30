@@ -52,6 +52,7 @@ public sealed class WorkbenchMixtureTests
     {
         using var session = CreateSession();
         int before = session.Timeline!.Operations.Count;
+        int priorLogs = session.Log.Snapshot().Length;
         long revision = session.MixtureRevision;
 
         var id = session.CreateMixture(1f, 300f);
@@ -64,6 +65,7 @@ public sealed class WorkbenchMixtureTests
         session.IgniteMixture(id, 1500f, 0.01f);
         var filled = GetMixture(session, id);
         session.ReleaseMixture(id);
+        var logs = session.Log.Snapshot().Skip(priorLogs).Select(static entry => entry.Message).ToArray();
 
         Assert.Multiple(() =>
         {
@@ -88,6 +90,9 @@ public sealed class WorkbenchMixtureTests
             Assert.That(GetMoles(filled, Hydrogen), Is.EqualTo(6f));
             Assert.That(GetMoles(filled, Oxygen), Is.EqualTo(3f));
             Assert.That(filled.TotalMoles, Is.EqualTo(9f));
+            Assert.That(logs[0], Does.StartWith("Created Mixture 1"));
+            Assert.That(logs[3], Does.Contain("Oxygen").And.Contain("310 K").And.Contain("Mixture 1"));
+            Assert.That(logs[7], Does.Contain("Mixture 1").And.Contain("1500 K").And.Contain("0.01 m³"));
             Assert.That(session.GetMixtures(), Is.Empty);
             Assert.That(session.MixtureRevision, Is.EqualTo(revision + 9));
         });

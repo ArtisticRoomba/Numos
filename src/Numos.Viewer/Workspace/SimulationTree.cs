@@ -2,7 +2,9 @@ using System.Globalization;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Replay;
+using Numos.CoreSim.State;
 using Numos.Maths;
+using Numos.Viewer.Ui;
 using Numos.Workbench;
 
 namespace Numos.Viewer.Workspace;
@@ -12,18 +14,19 @@ namespace Numos.Viewer.Workspace;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         <see cref="Refresh" /> reads only the frame, never the live session. It rebuilds a section only when the
-///         frame values that section follows have changed, so a paused or idle project costs a few comparisons per UI
-///         frame. An unchanged section keeps its node objects and child arrays.
+///         <see cref="Refresh" /> reads project data from the frame. The tree caches registered solver configuration
+///         keys until a plugin load or a tree reset. An unchanged section keeps its node objects and child arrays.
 ///     </para>
 ///     <para>
 ///         The shape is Project, then World (simulations with their chunks, Topology, Solvers, Gases, Reactions,
-///         Mixtures, and Atmos configuration), Timeline (branches, with the checkpoints under the selected one), and
-///         Visualization. Labels are localized at build time, so a culture change rebuilds everything.
+///         Mixtures, and Atmosphere settings with its solver configurations), Timeline (branches, with the checkpoints
+///         under the selected one), and Visualization. Labels are localized at build time, so a culture change
+///         rebuilds everything.
 ///     </para>
 /// </remarks>
 internal sealed class SimulationTree
 {
+    private static readonly SolverConfigurationTypes ConfigurationTypes = new();
     private readonly Dictionary<TreeNodeId, TreeNode[]> _children = [];
     private readonly Dictionary<TreeNodeId, TreeNode> _nodes = [];
 
@@ -39,6 +42,8 @@ internal sealed class SimulationTree
     private (AtmosSimulationId Id, string Name, Int3 Dimensions)[]? _simulationSignature;
     private SectionKey _linkSets = SectionKey.Unset;
     private SectionKey _solverStages = SectionKey.Unset;
+    private IReadOnlyCollection<string>? _registeredConfigurationKeys;
+    private AtmosConfigSnapshot? _configurationSource;
     private SectionKey _gases = SectionKey.Unset;
     private SectionKey _reactions = SectionKey.Unset;
     private GasMixtureId[]? _mixtureIds;
@@ -97,11 +102,17 @@ internal sealed class SimulationTree
         changed |= RefreshChunks(frame);
         changed |= RefreshLinkSets(frame);
         changed |= RefreshSolverStages(frame);
+        changed |= RefreshSolverConfigurations(frame.ConfigSnapshot);
         changed |= RefreshGases(frame);
         changed |= RefreshReactions(frame);
         changed |= RefreshMixtures(frame);
         changed |= RefreshTimeline(frame);
         return changed;
+    }
+
+    public void InvalidateSolverConfigurations()
+    {
+        _registeredConfigurationKeys = null;
     }
 
     public bool Contains(TreeNodeId id)
@@ -152,6 +163,8 @@ internal sealed class SimulationTree
         _simulationSignature = null;
         _linkSets = SectionKey.Unset;
         _solverStages = SectionKey.Unset;
+        _configurationSource = null;
+        InvalidateSolverConfigurations();
         _gases = SectionKey.Unset;
         _reactions = SectionKey.Unset;
         _mixtureIds = null;
@@ -320,6 +333,38 @@ internal sealed class SimulationTree
         }
 
         ReplaceChildren(TreeNodeId.Solvers, children);
+        return true;
+    }
+
+    private bool RefreshSolverConfigurations(AtmosConfigSnapshot? snapshot)
+    {
+        if (_registeredConfigurationKeys != null && ReferenceEquals(snapshot, _configurationSource))
+            return false;
+
+        _registeredConfigurationKeys ??= ConfigurationTypes.Keys;
+        _configurationSource = snapshot;
+        var keys = new SortedSet<string>(_registeredConfigurationKeys, StringComparer.Ordinal);
+        if (snapshot != null)
+        {
+            foreach (var configuration in snapshot.SolverConfigurations)
+                keys.Add(configuration.Key);
+        }
+
+        var parent = TreeNodeId.AtmosConfiguration;
+        if (GetChildren(parent).Select(static node => node.Id.Key).SequenceEqual(keys, StringComparer.Ordinal))
+            return false;
+
+        var children = new TreeNode[keys.Count];
+        int index = 0;
+        foreach (string key in keys)
+        {
+            children[index++] = new TreeNode(
+                TreeNodeId.ForSolverConfiguration(key),
+                parent,
+                ConfigLabels.GetSectionTitle(ConfigLabelKind.Config, key));
+        }
+
+        ReplaceChildren(parent, children);
         return true;
     }
 

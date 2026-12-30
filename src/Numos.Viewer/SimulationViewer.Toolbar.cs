@@ -51,12 +51,26 @@ public partial class SimulationViewer
         float optionsWidth = MeasureToolbarToolOptions(buttonSize, fieldWidth);
         float toolsAndOptionsWidth = toolsWidth + (optionsWidth > 0f ? ToolbarGroupSpacing + optionsWidth : 0f);
         float headWidth = filesAndRunWidth + ToolbarGroupSpacing + readoutWidth + ToolbarGroupSpacing + rightWidth;
+        bool showPipeline = _frame.HasProject;
+        var pipeline = showPipeline ? MeasureToolbarPipeline(gap) : default;
+        bool separatePipeline = showPipeline && headWidth + ToolbarGroupSpacing + pipeline.Width > available;
+        if (showPipeline && !separatePipeline)
+            headWidth += ToolbarGroupSpacing + pipeline.Width;
+
+        bool separatePipelineTrack = separatePipeline &&
+                                     pipeline.ButtonsWidth + ToolbarGroupSpacing + PipelineTrackWidth + gap + 120f > available;
+        float pipelineReadoutWidth = separatePipeline
+            ? Math.Clamp(available - PipelineTrackWidth - gap -
+                         (separatePipelineTrack ? 0f : pipeline.ButtonsWidth + ToolbarGroupSpacing), 0f, PipelineReadoutMaxWidth)
+            : PipelineReadoutMaxWidth;
         bool separateReadouts = headWidth > available;
         bool separateRight = filesAndRunWidth + ToolbarGroupSpacing + rightWidth > available;
-        bool separateTools = separateReadouts || headWidth + ToolbarGroupSpacing + 1f + toolsAndOptionsWidth > available;
+        bool separateTools = separateReadouts || separatePipeline ||
+                             headWidth + ToolbarGroupSpacing + 1f + toolsAndOptionsWidth > available;
         bool separateOptions = separateTools && toolsAndOptionsWidth > available && optionsWidth > 0f;
         int extraRows = (separateTools ? 1 : 0) + (separateReadouts ? 1 : 0) +
-                        (separateOptions ? 1 : 0) + (separateRight ? 1 : 0);
+                        (separateOptions ? 1 : 0) + (separateRight ? 1 : 0) +
+                        (separatePipeline ? 1 : 0) + (separatePipelineTrack ? 1 : 0);
         float height = buttonSize + ToolbarPadding.Y * 2f + extraRows * (buttonSize + style.ItemSpacing.Y);
 
         const ImGuiWindowFlags flags =
@@ -86,6 +100,12 @@ public partial class SimulationViewer
             ToolbarSeparator(buttonSize);
             RenderToolbarRunControls(buttonSize, _simulation != null && !inspecting, runText, pauseText, stepText, runWidth);
 
+            if (showPipeline && !separatePipeline)
+            {
+                ImGui.SameLine(0f, ToolbarGroupSpacing);
+                RenderToolbarPipeline(buttonSize, pipeline, pipelineReadoutWidth, false);
+            }
+
             if (!separateReadouts)
             {
                 ImGui.SameLine(0f, ToolbarGroupSpacing);
@@ -107,6 +127,9 @@ public partial class SimulationViewer
                 ToolbarSeparator(buttonSize);
             }
 
+            if (separatePipeline)
+                RenderToolbarPipeline(buttonSize, pipeline, pipelineReadoutWidth, separatePipelineTrack);
+
             RenderToolbarTools(buttonSize, fieldWidth, separateOptions);
             if (!separateTools)
                 RenderToolbarRightGroup(buttonSize, rightWidth, unseenText, unseenErrors, false);
@@ -125,7 +148,7 @@ public partial class SimulationViewer
             RequestOpenReplay();
 
         ImGui.SameLine();
-        ImGui.BeginDisabled(!_frame.HasProject || IsBusy);
+        ImGui.BeginDisabled(!_frame.HasProject || IsTimelineNavigationBlocked);
         if (ToolbarIconButton(Icons.Save, "toolbar-save", Locale.GetString("save-replay"), buttonSize))
             RequestSaveReplay();
 
@@ -152,11 +175,6 @@ public partial class SimulationViewer
         ImGui.EndDisabled();
     }
 
-    /// <summary>
-    ///     Draws Run/Pause and Step. Step ticks the live world, so both stay disabled while the Timeline inspects
-    ///     history. The Timeline has its own transport for that. While the host steps many ticks, the button shows
-    ///     Pause so the step can be stopped. Other busy jobs disable both.
-    /// </summary>
     private void RenderToolbarRunControls(float buttonSize, bool canRun, string runText, string pauseText, string stepText, float runWidth)
     {
         var state = _frame.RunState;
@@ -173,7 +191,7 @@ public partial class SimulationViewer
         }
 
         ImGui.SameLine();
-        ImGui.BeginDisabled(!paused);
+        ImGui.BeginDisabled(!paused || IsTimelineNavigationBlocked);
         if (ImGui.Button($"{stepText}##toolbar-step", new Vector2(0f, buttonSize)))
         {
             _host.Step(

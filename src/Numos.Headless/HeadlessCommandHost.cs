@@ -60,7 +60,7 @@ internal sealed class HeadlessCommandHost : IDisposable
     internal WorkbenchLog Log => _session.Log;
 
     /// <summary>
-    ///     Formats a log entry as one line: timestamp, level, tick, source, message.
+    ///     Formats a log entry as one line, including the branch for entries tied to the simulation.
     /// </summary>
     internal static string FormatLogEntry(WorkbenchLogEntry entry)
     {
@@ -74,9 +74,10 @@ internal sealed class HeadlessCommandHost : IDisposable
         };
 
         string tick = entry.Tick is { } value ? value.ToString(CultureInfo.InvariantCulture) : "-";
+        string branch = entry.Branch is { } name ? $" branch={name}" : string.Empty;
         string message = entry.Message.ReplaceLineEndings(" ");
         return $"{entry.Timestamp.ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture)} " +
-               $"{level,-5} tick={tick} {entry.Source}: {message}";
+               $"{level,-5} tick={tick}{branch} {entry.Source}: {message}";
     }
 
     private void WriteLogEntry(WorkbenchLogEntry entry)

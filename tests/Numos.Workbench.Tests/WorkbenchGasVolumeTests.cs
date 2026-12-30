@@ -71,12 +71,37 @@ public sealed class WorkbenchGasVolumeTests
                 movedMessage,
                 Is.EqualTo(
                     string.Create(CultureInfo.InvariantCulture, $"Moved {moved:G6} m³ of occupied volume") +
-                    " from voxel 1 of chunk (0, 0, 0) to voxel 2 of chunk (0, 0, 0)."));
+                    $" from voxel 1 of chunk (0, 0, 0) to voxel 2 of chunk (0, 0, 0) in '{session.GetSimulationName(session.ActiveSimulationId!.Value)}'."));
 
             Assert.That(selfMessage, Does.StartWith("Moved no occupied volume"));
             Assert.That(session.GetVoxelGasVolume(from), Is.EqualTo(VoxelVolume).Within(1e-5f));
             Assert.That(session.GetVoxelGasVolume(to), Is.EqualTo(VoxelVolume - 2f).Within(1e-5f));
             Assert.Throws<ArgumentOutOfRangeException>(() => session.MoveVoxelOccupiedVolume(to, from, -1f));
+        });
+    }
+
+    [Test]
+    public void GasVolumeMessages_ReportReachedVolumesAppliedDeltasAndFloorCounts()
+    {
+        using var session = CreateSession();
+        var first = session.GetCell(Int3.Zero, 1, 0, 0);
+        var second = session.GetCell(Int3.Zero, 2, 0, 0);
+        int before = session.Log.Snapshot().Length;
+
+        float reached = session.SetVoxelGasVolume(first, 0.01f, GasVolumeMode.Delete);
+        session.ChangeVoxelGasVolume(first, -0.1f, GasVolumeMode.Delete);
+        session.ChangeVoxelGasVolume([first, second], -0.1f, GasVolumeMode.Delete);
+        session.ResetVoxelGasVolume(first, GasVolumeMode.Delete);
+        var messages = session.Log.Snapshot()[before..];
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(messages[0].Message, Does.StartWith(FormattableString.Invariant($"Reached gas volume of {reached:G6} m³")));
+            Assert.That(messages[0].Message, Does.Contain("minimum gas volume limited 1 voxel"));
+            Assert.That(messages[1].Message, Does.StartWith("Applied gas volume change of 0 m³"));
+            Assert.That(messages[1].Message, Does.Contain("Gas volume changed in 0 voxels"));
+            Assert.That(messages[2].Message, Does.Contain("Gas volume changed in 1 voxel. The minimum gas volume limited 1 voxel."));
+            Assert.That(messages[3].Message, Does.StartWith("Reset host-occupied volume."));
         });
     }
 

@@ -104,7 +104,7 @@ public sealed partial class WorkbenchSession
 
                 // The world owns the slot. The session keeps only the id, so this handle is dropped, not disposed.
                 var id = RequireWorld().CreateGasMixture(volume, temperature).Id;
-                Info($"Created mixture {FormatMixture(id)} with {volume:G4} m³ at {temperature:G4} K.");
+                Info($"Created {FormatMixture(id)} with {volume:G4} m³ at {temperature:G4} K.", MixtureLogDetails(id));
                 return id;
             });
     }
@@ -128,7 +128,7 @@ public sealed partial class WorkbenchSession
             mixture =>
             {
                 mixture.Volume = volume;
-                return $"Set the volume of mixture {FormatMixture(id)} to {volume:G4} m³.";
+                return $"Set the volume of {FormatMixture(id)} to {mixture.Volume:G4} m³.";
             });
     }
 
@@ -163,7 +163,7 @@ public sealed partial class WorkbenchSession
                     throw new InvalidOperationException("The mixture's pressure exceeds the supported range.");
 
                 mixture.Temperature = temperature;
-                return $"Set the temperature of mixture {FormatMixture(id)} to {temperature:G4} K.";
+                return $"Set the temperature of {FormatMixture(id)} to {mixture.Temperature:G4} K.";
             });
     }
 
@@ -192,7 +192,8 @@ public sealed partial class WorkbenchSession
             mixture =>
             {
                 mixture.AddGas(gasId, moles, temperature);
-                return $"Added {moles:G4} mol of gas {gasId} at {temperature:G4} K to mixture {FormatMixture(id)}.";
+                string gas = DescribeGas(mixture.World.Config.GasRegistry[gasId].Name, gasId);
+                return $"Added {moles:G4} mol of {gas} at {temperature:G4} K to {FormatMixture(id)}.";
             });
     }
 
@@ -216,7 +217,8 @@ public sealed partial class WorkbenchSession
             mixture =>
             {
                 mixture.SetMoles(gasId, moles);
-                return $"Set gas {gasId} in mixture {FormatMixture(id)} to {moles:G4} mol.";
+                string gas = DescribeGas(mixture.World.Config.GasRegistry[gasId].Name, gasId);
+                return $"Set {gas} in {FormatMixture(id)} to {mixture.GetMoles(gasId):G4} mol.";
             });
     }
 
@@ -234,7 +236,7 @@ public sealed partial class WorkbenchSession
             mixture =>
             {
                 mixture.Clear();
-                return $"Cleared mixture {FormatMixture(id)}.";
+                return $"Cleared gas from {FormatMixture(id)}.";
             });
     }
 
@@ -259,7 +261,7 @@ public sealed partial class WorkbenchSession
             mixture =>
             {
                 NumosToolDefaults.IgniteMixture(mixture, temperature, volume);
-                return $"Queued ignition for mixture {FormatMixture(id)} at {temperature:G4} K.";
+                return $"Queued ignition for {FormatMixture(id)} at {temperature:G4} K with a source volume of {volume:G4} m³.";
             });
     }
 
@@ -309,8 +311,7 @@ public sealed partial class WorkbenchSession
 
                 mixture.SetMoles(amounts);
 
-                return $"Filled mixture {FormatMixture(id)} with the inputs of reaction {reactionId} for " +
-                       $"{extent:G4} mol of reaction.";
+                return $"Set the reactants in {FormatMixture(id)} for {extent:G4} mol of reaction {reactionId}.";
             });
     }
 
@@ -332,7 +333,7 @@ public sealed partial class WorkbenchSession
             mixture =>
             {
                 mixture.Dispose();
-                return $"Released mixture {FormatMixture(id)}.";
+                return $"Released {FormatMixture(id)}.";
             });
     }
 
@@ -342,10 +343,10 @@ public sealed partial class WorkbenchSession
     private void EditMixture(GasMixtureId id, string action, Func<GasMixture, string> edit)
     {
         EditMixtures(
-            $"Could not {action} mixture {FormatMixture(id)}",
+            $"Could not {action} {FormatMixture(id)}",
             () =>
             {
-                Info(edit(RequireMixture(id)));
+                Info(edit(RequireMixture(id)), MixtureLogDetails(id));
                 return 0;
             });
     }
@@ -372,13 +373,16 @@ public sealed partial class WorkbenchSession
     private GasMixture RequireMixture(GasMixtureId id)
     {
         if (!RequireWorld().TryGetGasMixture(id, out var mixture))
-            throw new KeyNotFoundException($"Mixture {FormatMixture(id)} does not exist.");
+            throw new KeyNotFoundException($"{FormatMixture(id)} with ID {id.Slot}.{id.Generation} no longer exists.");
 
         return mixture;
     }
 
     private static string FormatMixture(GasMixtureId id)
     {
-        return $"{id.Slot}.{id.Generation}";
+        return $"Mixture {id.Slot + 1}";
     }
+
+    private static string? MixtureLogDetails(GasMixtureId id) =>
+        id.Generation > 1 ? $"Mixture ID {id.Slot}.{id.Generation}." : null;
 }

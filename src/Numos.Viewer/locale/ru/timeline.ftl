@@ -21,7 +21,6 @@ timeline-head-tick = Основной тик { $tick }
 timeline-branch-from-tick = Ответвление от тика
 timeline-branch-from-tick-tooltip = Сохраняет эту ветвь и начинает новую ветвь прежде чем операции записаны в выбранном тике.
 timeline-continue-branch = Продолжить ветвь
-timeline-continue-branch-tooltip = Продолжает живую запись на основе текущей ветви.
 timeline-tick = Тик { $tick }
 timeline-through-operation = Через операцию #{ $sequence }
 timeline-start-button = Начало
@@ -87,7 +86,6 @@ replay-session-branches-title = ВЕТВИ СЕССИИ
 replay-branch-history-tooltip = { $name }
     Отделённый тик { $forkTick }
     Основной тик { $headTick }
-replay-selected-branch-tooltip = Выбранная ветвь
 replay-inspect-branch-tooltip = Выберите чтобы осмотреть данную ветвь
 
 # Standalone gas mixture operations.

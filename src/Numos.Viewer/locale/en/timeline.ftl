@@ -21,7 +21,8 @@ timeline-head-tick = Head tick { $tick }
 timeline-branch-from-tick = Branch from Tick
 timeline-branch-from-tick-tooltip = Starts a new branch at the selected tick, before that tick's operations. This branch is kept.
 timeline-continue-branch = Continue Branch
-timeline-continue-branch-tooltip = Resumes recording from the end of this branch.
+timeline-continue-branch-needs-head = Use Return to Head to reach this branch's latest state.
+timeline-continue-branch-effect = Makes this branch editable without starting the simulation.
 timeline-tick = Tick { $tick }
 timeline-through-operation = After operation #{ $sequence }
 timeline-start-button = Start
@@ -96,7 +97,6 @@ replay-session-branches-title = SESSION BRANCHES
 replay-branch-history-tooltip = { $name }
     Fork tick { $forkTick }
     Head tick { $headTick }
-replay-selected-branch-tooltip = Selected branch
 replay-inspect-branch-tooltip = Click to inspect this tick
 
 # Standalone gas mixture operations.

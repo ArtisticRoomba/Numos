@@ -20,10 +20,31 @@ public sealed partial class WorkbenchSession
     /// <exception cref="ConfigurationRejectedException">The world rejects the new configuration.</exception>
     public void ReplaceGasCatalog(GasCatalog catalog)
     {
+        ReplaceGasCatalog(catalog, null);
+    }
+
+    internal void ReplaceGasCatalog(GasCatalog catalog, string? path)
+    {
         ArgumentNullException.ThrowIfNull(catalog);
+        string source = path == null ? "the supplied catalog" : $"'{path}'";
+        string action = $"Could not import gas definitions from {source}";
+        try
+        {
+            ReplaceGasCatalogCore(catalog, source, action);
+        }
+        catch (Exception exception)
+        {
+            Failed(action, exception, (exception as ConfigurationRejectedException)?.Reason);
+            throw;
+        }
+    }
+
+    private void ReplaceGasCatalogCore(GasCatalog catalog, string catalogSource, string failureAction)
+    {
         var world = RequireWorld();
         ThrowIfInspecting();
         var candidate = new AtmosConfig(world.Config);
+        var previousReactions = ReactionDefinitions.FromConfig(candidate);
         var registry = candidate.GasRegistry;
         var sourceByName = catalog.Gases.Select((preset, index) => (preset.Gas.Name, index))
             .ToDictionary(pair => pair.Name, pair => pair.index, StringComparer.Ordinal);
@@ -86,17 +107,57 @@ public sealed partial class WorkbenchSession
                 foreach (var gas in mixture.GetSnapshot().Gases)
                 {
                     if (changed.Contains(gas.GasId) && gas.Moles > 0f)
-                        throw new InvalidOperationException($"Mixture {FormatMixture(id)} uses {DescribeGas(gas.GasId)}.");
+                        throw new InvalidOperationException($"{FormatMixture(id)} uses {DescribeGas(gas.GasId)}.");
                 }
             }
         }
 
         catalog.ReplaceIn(candidate, sources);
-        if (!TryApplyConfiguration(candidate, out string? error))
-            throw new ConfigurationRejectedException($"Could not replace the gas catalog: {error}", error!);
+        var differences = new List<string>();
+        bool applied;
+        try
+        {
+            applied = ApplyConfigurationCore(candidate, differences);
+        }
+        catch (Exception exception) when (IsConfigurationRejection(exception))
+        {
+            string reason = DescribeConfigurationRejection(exception);
+            throw new ConfigurationRejectedException($"{failureAction}: {reason}", reason);
+        }
+
+        if (applied)
+        {
+            var config = RequireConfig();
+            DescribeCatalogReactions(
+                previousReactions, GetReactions(), registry.ToArray(), config.GasRegistry.ToArray(), differences);
+            string summary = $"Imported gas definitions from {catalogSource}.";
+            Info(differences.Count == 0 ? summary : $"{summary} {string.Join(" ", differences)}");
+        }
+        else
+        {
+            Info($"Gas definitions already match {catalogSource}.");
+        }
 
         string DescribeGas(int id) => id < registry.Count
             ? $"gas '{registry[id].Name}' (ID {id})"
             : $"unregistered gas ID {id}";
+    }
+
+    private static void DescribeCatalogReactions(
+        IReadOnlyList<ReactionDefinition> before, IReadOnlyList<ReactionDefinition> after,
+        IReadOnlyList<GasProperties> oldGases, IReadOnlyList<GasProperties> newGases, List<string> differences)
+    {
+        for (int index = 0; index < Math.Min(before.Count, after.Count); index++)
+        {
+            string changes = DescribeReactionChanges(before[index], after[index], oldGases, newGases);
+            if (changes.Length != 0)
+                differences.Add($"Reaction {index}. {changes}");
+        }
+
+        for (int index = after.Count; index < before.Count; index++)
+            differences.Add($"Removed reaction {index} ({ReactionDefinitions.FormatEquation(before[index], oldGases)}).");
+
+        for (int index = before.Count; index < after.Count; index++)
+            differences.Add($"Added reaction {index} ({ReactionDefinitions.FormatEquation(after[index], newGases)}).");
     }
 }

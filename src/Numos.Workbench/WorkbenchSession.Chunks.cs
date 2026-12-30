@@ -79,14 +79,14 @@ public sealed partial class WorkbenchSession
     public AtmosChunkHandle AddChunk(Int3 position, int classification = 0, AtmosSimulationId? simulation = null)
     {
         return Guard(
-            $"Could not add chunk {FormatChunk(position)}",
+            $"Could not add {DescribeChunk(position, simulation)}",
             () =>
             {
                 ThrowIfInspecting();
                 var target = RequireSimulation(simulation);
                 var chunk = target.CreateAndRegisterChunk(position);
                 target.SetChunkClassification(chunk, new VoxelClassification(classification));
-                Info($"Added chunk {FormatChunk(position)}.");
+                Info($"Added {DescribeChunk(position, target.Id)}.");
                 return chunk;
             });
     }
@@ -98,15 +98,17 @@ public sealed partial class WorkbenchSession
     public bool RemoveChunk(Int3 position, AtmosSimulationId? simulation = null)
     {
         return Guard(
-            $"Could not remove chunk {FormatChunk(position)}",
+            $"Could not remove {DescribeChunk(position, simulation)}",
             () =>
             {
                 ThrowIfInspecting();
-                bool removed = RequireSimulation(simulation).UnregisterChunk(new AtmosChunkHandle(position));
+                var target = RequireSimulation(simulation);
+                string chunk = DescribeChunk(position, target.Id);
+                bool removed = target.UnregisterChunk(new AtmosChunkHandle(position));
                 if (removed)
-                    Info($"Removed chunk {FormatChunk(position)}.");
+                    Info($"Removed {chunk}.");
                 else
-                    Warn($"Chunk {FormatChunk(position)} no longer exists.");
+                    Warn($"Could not remove {chunk}. It no longer exists.");
 
                 return removed;
             });
@@ -128,17 +130,18 @@ public sealed partial class WorkbenchSession
         GasDisplacement displacement = GasDisplacement.Delete)
     {
         Guard(
-            $"Could not seal chunk {FormatChunk(position)}",
+            $"Could not seal {DescribeChunk(position, simulation)}",
             () =>
             {
                 ThrowIfInspecting();
-                RequireSimulation(simulation).SetChunkBoundaryClassification(
+                var target = RequireSimulation(simulation);
+                target.SetChunkBoundaryClassification(
                     new AtmosChunkHandle(position),
                     VoxelClassification.RoomSolid,
                     displacement);
 
                 Info(
-                    $"Sealed chunk {FormatChunk(position)} with solid outer faces" +
+                    $"Sealed {DescribeChunk(position, target.Id)} with solid outer faces" +
                     $"{DescribeDisplacement(VoxelClassification.RoomSolid, displacement)}.");
             });
     }
@@ -150,12 +153,13 @@ public sealed partial class WorkbenchSession
     public void WakeChunk(Int3 position, AtmosSimulationId? simulation = null)
     {
         Guard(
-            $"Could not wake chunk {FormatChunk(position)}",
+            $"Could not wake {DescribeChunk(position, simulation)}",
             () =>
             {
                 ThrowIfInspecting();
-                RequireSimulation(simulation).WakeChunk(new AtmosChunkHandle(position));
-                Info($"Woke chunk {FormatChunk(position)}.");
+                var target = RequireSimulation(simulation);
+                target.WakeChunk(new AtmosChunkHandle(position));
+                Info($"Woke {DescribeChunk(position, target.Id)}.");
             });
     }
 
@@ -166,12 +170,13 @@ public sealed partial class WorkbenchSession
     public void SleepChunk(Int3 position, AtmosSimulationId? simulation = null)
     {
         Guard(
-            $"Could not sleep chunk {FormatChunk(position)}",
+            $"Could not put {DescribeChunk(position, simulation)} to sleep",
             () =>
             {
                 ThrowIfInspecting();
-                RequireSimulation(simulation).SleepChunk(new AtmosChunkHandle(position));
-                Info($"Slept chunk {FormatChunk(position)}.");
+                var target = RequireSimulation(simulation);
+                target.SleepChunk(new AtmosChunkHandle(position));
+                Info($"Put {DescribeChunk(position, target.Id)} to sleep.");
             });
     }
 
@@ -191,17 +196,18 @@ public sealed partial class WorkbenchSession
         GasDisplacement displacement = GasDisplacement.Delete)
     {
         Guard(
-            $"Could not fill chunk {FormatChunk(position)}",
+            $"Could not fill {DescribeChunk(position, simulation)}",
             () =>
             {
                 ThrowIfInspecting();
-                RequireSimulation(simulation).SetChunkClassification(
+                var target = RequireSimulation(simulation);
+                target.SetChunkClassification(
                     new AtmosChunkHandle(position),
                     new VoxelClassification(classification),
                     displacement);
 
                 Info(
-                    $"Filled chunk {FormatChunk(position)} with classification {classification}" +
+                    $"Filled {DescribeChunk(position, target.Id)} with classification {classification}" +
                     $"{DescribeDisplacement(classification, displacement)}.");
             });
     }
@@ -260,6 +266,7 @@ public sealed partial class WorkbenchSession
         return EditVoxelSet(
             cells,
             simulation,
+            "set classification",
             $"Set classification {classification}{DescribeDisplacement(classification, displacement)} for",
             (target, targets) =>
             {
@@ -305,6 +312,7 @@ public sealed partial class WorkbenchSession
         return EditVoxels(
             cells,
             simulation,
+            "set blocked faces",
             $"Set blocked faces {VoxelFaceLabels.Format(faces)} for",
             (target, cell) => target.SetVoxelBlockedFaces(
                 new AtmosChunkHandle(cell.ChunkPosition),
@@ -342,6 +350,7 @@ public sealed partial class WorkbenchSession
         return EditVoxels(
             cells,
             simulation,
+            "set permeability",
             string.Create(CultureInfo.InvariantCulture, $"Set permeability {permeability:G6} for"),
             (target, cell) => target.SetVoxelPermeability(
                 new AtmosChunkHandle(cell.ChunkPosition),
@@ -367,17 +376,7 @@ public sealed partial class WorkbenchSession
     public float ChangeVoxelGasVolume(
         VoxelCell cell, float gasVolumeChange, GasVolumeMode mode, AtmosSimulationId? simulation = null)
     {
-        float applied = 0f;
-        EditVoxels(
-            [cell],
-            simulation,
-            string.Create(CultureInfo.InvariantCulture, $"Changed gas volume by {gasVolumeChange:G6} m³ ({mode}) for"),
-            (target, voxel) => applied = target.ChangeVoxelGasVolume(
-                new AtmosChunkHandle(voxel.ChunkPosition),
-                voxel.LocalIndex,
-                gasVolumeChange,
-                mode));
-
+        EditGasVolumes([cell], simulation, GasVolumeEdit.Change, gasVolumeChange, mode, out float applied);
         return applied;
     }
 
@@ -401,15 +400,7 @@ public sealed partial class WorkbenchSession
         GasVolumeMode mode,
         AtmosSimulationId? simulation = null)
     {
-        return EditVoxels(
-            cells,
-            simulation,
-            string.Create(CultureInfo.InvariantCulture, $"Changed gas volume by {gasVolumeChange:G6} m³ ({mode}) for"),
-            (target, cell) => target.ChangeVoxelGasVolume(
-                new AtmosChunkHandle(cell.ChunkPosition),
-                cell.LocalIndex,
-                gasVolumeChange,
-                mode));
+        return EditGasVolumes(cells, simulation, GasVolumeEdit.Change, gasVolumeChange, mode, out _);
     }
 
     /// <summary>
@@ -430,17 +421,7 @@ public sealed partial class WorkbenchSession
     public float SetVoxelGasVolume(
         VoxelCell cell, float gasVolume, GasVolumeMode mode, AtmosSimulationId? simulation = null)
     {
-        float reached = 0f;
-        EditVoxels(
-            [cell],
-            simulation,
-            string.Create(CultureInfo.InvariantCulture, $"Set gas volume {gasVolume:G6} m³ ({mode}) for"),
-            (target, voxel) => reached = target.SetVoxelGasVolume(
-                new AtmosChunkHandle(voxel.ChunkPosition),
-                voxel.LocalIndex,
-                gasVolume,
-                mode));
-
+        EditGasVolumes([cell], simulation, GasVolumeEdit.Set, gasVolume, mode, out float reached);
         return reached;
     }
 
@@ -463,15 +444,7 @@ public sealed partial class WorkbenchSession
         GasVolumeMode mode,
         AtmosSimulationId? simulation = null)
     {
-        return EditVoxels(
-            cells,
-            simulation,
-            string.Create(CultureInfo.InvariantCulture, $"Set gas volume {gasVolume:G6} m³ ({mode}) for"),
-            (target, cell) => target.SetVoxelGasVolume(
-                new AtmosChunkHandle(cell.ChunkPosition),
-                cell.LocalIndex,
-                gasVolume,
-                mode));
+        return EditGasVolumes(cells, simulation, GasVolumeEdit.Set, gasVolume, mode, out _);
     }
 
     /// <summary>
@@ -491,11 +464,13 @@ public sealed partial class WorkbenchSession
         VoxelCell from, VoxelCell to, float volume, AtmosSimulationId? simulation = null)
     {
         return Guard(
-            "Could not move occupied volume",
+            $"Could not move occupied volume from voxel {from.LocalIndex} of {DescribeChunk(from.ChunkPosition, simulation)}" +
+            $" to voxel {to.LocalIndex} of chunk {FormatChunk(to.ChunkPosition)}",
             () =>
             {
                 ThrowIfInspecting();
-                float moved = RequireSimulation(simulation).MoveVoxelOccupiedVolume(
+                var simulationTarget = RequireSimulation(simulation);
+                float moved = simulationTarget.MoveVoxelOccupiedVolume(
                     new AtmosChunkHandle(from.ChunkPosition),
                     from.LocalIndex,
                     new AtmosChunkHandle(to.ChunkPosition),
@@ -503,10 +478,10 @@ public sealed partial class WorkbenchSession
                     volume);
 
                 string source = $"voxel {from.LocalIndex} of chunk {FormatChunk(from.ChunkPosition)}";
-                string target = $"voxel {to.LocalIndex} of chunk {FormatChunk(to.ChunkPosition)}";
+                string target = $"voxel {to.LocalIndex} of {DescribeChunk(to.ChunkPosition, simulationTarget.Id)}";
                 Info(
                     from == to
-                        ? $"Moved no occupied volume, because {source} is both the source and the target."
+                        ? $"Moved no occupied volume, because {target} is both the source and the target."
                         : string.Create(
                             CultureInfo.InvariantCulture,
                             $"Moved {moved:G6} m³ of occupied volume from {source} to {target}."));
@@ -532,16 +507,7 @@ public sealed partial class WorkbenchSession
     /// </exception>
     public float ResetVoxelGasVolume(VoxelCell cell, GasVolumeMode mode, AtmosSimulationId? simulation = null)
     {
-        float reached = 0f;
-        EditVoxels(
-            [cell],
-            simulation,
-            $"Reset gas volume ({mode}) for",
-            (target, voxel) => reached = target.ResetVoxelGasVolume(
-                new AtmosChunkHandle(voxel.ChunkPosition),
-                voxel.LocalIndex,
-                mode));
-
+        EditGasVolumes([cell], simulation, GasVolumeEdit.Reset, 0f, mode, out float reached);
         return reached;
     }
 
@@ -561,14 +527,7 @@ public sealed partial class WorkbenchSession
         GasVolumeMode mode,
         AtmosSimulationId? simulation = null)
     {
-        return EditVoxels(
-            cells,
-            simulation,
-            $"Reset gas volume ({mode}) for",
-            (target, cell) => target.ResetVoxelGasVolume(
-                new AtmosChunkHandle(cell.ChunkPosition),
-                cell.LocalIndex,
-                mode));
+        return EditGasVolumes(cells, simulation, GasVolumeEdit.Reset, 0f, mode, out _);
     }
 
     /// <summary>
@@ -705,6 +664,7 @@ public sealed partial class WorkbenchSession
         return EditVoxels(
             cells,
             simulation,
+            "set voxel temperature",
             $"Set temperature to {temperature:F1} K for",
             (target, cell) => target.SetVoxelTemperature(
                 new AtmosChunkHandle(cell.ChunkPosition),
@@ -737,7 +697,7 @@ public sealed partial class WorkbenchSession
         ArgumentNullException.ThrowIfNull(field);
         ArgumentNullException.ThrowIfNull(values);
         Guard(
-            "Could not write the chunk field",
+            $"Could not write {field.Key} in {DescribeChunk(chunk, simulation)}",
             () =>
             {
                 ThrowIfInspecting();
@@ -747,8 +707,8 @@ public sealed partial class WorkbenchSession
                 target.WriteChunkData(handle, field, copy, start);
                 target.WakeChunk(handle);
                 Info(
-                    $"Wrote {copy.Length} element{(copy.Length == 1 ? string.Empty : "s")} of {field.Key} in chunk " +
-                    $"{FormatChunk(chunk)} from index {start}.");
+                    $"Wrote {copy.Length} element{(copy.Length == 1 ? string.Empty : "s")} of {field.Key} in " +
+                    $"{DescribeChunk(chunk, target.Id)} from index {start}.");
 
                 return copy.Length;
             });
@@ -793,11 +753,12 @@ public sealed partial class WorkbenchSession
         string gas = Config != null && gasId >= 0 && gasId < Config.GasRegistry.Count
             ? $"{Config.GasRegistry[gasId].Name} ({gasId})"
             : gasId.ToString();
+        string dose = FormattableString.Invariant($"{moles:G6} mol {gas} per voxel at {temperature:G6} K");
 
-        return EditVoxels(
+        return ApplyVoxelSelection(
             cells,
             simulation,
-            $"Injected {moles:G4} mol {gas} into",
+            $"inject {dose}",
             (target, cell) =>
             {
                 var handle = new AtmosChunkHandle(cell.ChunkPosition);
@@ -805,6 +766,20 @@ public sealed partial class WorkbenchSession
                     target.VentGasToVoxel(handle, cell.LocalIndex, gasId, moles, temperature);
                 else
                     target.AddGasToVoxel(handle, cell.LocalIndex, gasId, moles, temperature);
+
+                return VoxelFaceData.IsAirRoom(target.GetVoxelSnapshot(handle, cell.LocalIndex).RoomId);
+            },
+            (target, selection, changed) =>
+            {
+                string where = DescribeSelection(selection, target);
+                int skipped = selection.Length - changed;
+                if (changed == 0)
+                    return $"Skipped gas injection for {where}. All selected voxels were solid or void.";
+
+                return skipped > 0
+                    ? $"Injected {dose} into {VoxelCount(changed)} of the selection ({where})." +
+                      $" Skipped {VoxelCount(skipped)} (solid or void)."
+                    : $"Injected {dose} into {where}.";
             });
     }
 
@@ -825,6 +800,7 @@ public sealed partial class WorkbenchSession
         return EditVoxels(
             cells,
             simulation,
+            "clear voxel gas",
             "Cleared gas from",
             (target, cell) => target.GetVoxelGasMixture(new AtmosChunkHandle(cell.ChunkPosition), cell.LocalIndex)
                 .Clear());
@@ -847,6 +823,7 @@ public sealed partial class WorkbenchSession
         return EditVoxels(
             cells,
             simulation,
+            "clear voxels",
             "Cleared",
             (target, cell) =>
             {
@@ -879,47 +856,164 @@ public sealed partial class WorkbenchSession
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
     public void IgniteVoxel(VoxelCell cell, float temperature, float volume, AtmosSimulationId? simulation = null)
     {
-        Guard(
-            $"Could not ignite a voxel in chunk {FormatChunk(cell.ChunkPosition)}",
+        _ = TryQueueVoxelIgnition(cell, temperature, volume, simulation);
+    }
+
+    internal bool TryQueueVoxelIgnition(
+        VoxelCell cell, float temperature, float volume, AtmosSimulationId? simulation)
+    {
+        return Guard(
+            $"Could not ignite voxel {cell.LocalIndex} of {DescribeChunk(cell.ChunkPosition, simulation)}",
             () =>
             {
                 ThrowIfInspecting();
-                NumosToolDefaults.IgniteVoxel(
-                    RequireSimulation(simulation),
-                    new AtmosChunkHandle(cell.ChunkPosition),
-                    cell.LocalIndex,
-                    temperature,
-                    volume);
+                var target = RequireSimulation(simulation);
+                var chunk = new AtmosChunkHandle(cell.ChunkPosition);
+                NumosToolDefaults.IgniteVoxel(target, chunk, cell.LocalIndex, temperature, volume);
 
-                Info($"Ignited voxel {cell.LocalIndex} of chunk {FormatChunk(cell.ChunkPosition)} at {temperature:G4} K.");
+                string where = DescribeVoxel(cell, target);
+                int room = target.GetVoxelSnapshot(chunk, cell.LocalIndex).RoomId;
+                if (!VoxelFaceData.IsAirRoom(room))
+                {
+                    string classification = room == VoxelClassification.RoomSolid ? "solid" : "void";
+                    string skipped = $"Skipped ignition for {where} because the voxel is {classification}.";
+                    Warn(skipped);
+                    return false;
+                }
+
+                string message = FormattableString.Invariant(
+                    $"Queued ignition at {temperature:G6} K with a source volume of {volume:G6} m³ for {where}.");
+                Info(message);
+                return true;
             });
+    }
+
+    private enum GasVolumeEdit
+    {
+        Change,
+        Set,
+        Reset
+    }
+
+    private int EditGasVolumes(
+        IEnumerable<VoxelCell> cells,
+        AtmosSimulationId? simulation,
+        GasVolumeEdit operation,
+        float request,
+        GasVolumeMode mode,
+        out float applied)
+    {
+        float last = 0f;
+        float min = float.PositiveInfinity;
+        float max = float.NegativeInfinity;
+        int limited = 0;
+        string action = operation switch
+        {
+            GasVolumeEdit.Change => "change gas volume",
+            GasVolumeEdit.Set => "set gas volume",
+            _ => "reset host-occupied volume"
+        };
+        int count = ApplyVoxelSelection(
+            cells,
+            simulation,
+            action,
+            (target, cell) =>
+            {
+                var chunk = new AtmosChunkHandle(cell.ChunkPosition);
+                float before = target.GetVoxelGasVolume(chunk, cell.LocalIndex);
+                float floor = RequireConfig().GetMinimumGasVolume();
+                if (operation == GasVolumeEdit.Change)
+                {
+                    last = target.ChangeVoxelGasVolume(chunk, cell.LocalIndex, request, mode);
+                    if (before + request < floor)
+                        limited++;
+                }
+                else if (operation == GasVolumeEdit.Set)
+                {
+                    last = target.SetVoxelGasVolume(chunk, cell.LocalIndex, request, mode);
+                    if (request < floor)
+                        limited++;
+                }
+                else
+                {
+                    last = target.ResetVoxelGasVolume(chunk, cell.LocalIndex, mode);
+                }
+
+                min = MathF.Min(min, last);
+                max = MathF.Max(max, last);
+                return operation == GasVolumeEdit.Change ? last != 0f : last != before;
+            },
+            (target, selection, changed) =>
+            {
+                if (operation == GasVolumeEdit.Reset)
+                    limited = CountLimitedVolumeResets(target, selection);
+
+                string volume = min == max
+                    ? FormattableString.Invariant($"{min:G6} m³")
+                    : FormattableString.Invariant($"{min:G6} to {max:G6} m³");
+                string outcome = operation switch
+                {
+                    GasVolumeEdit.Change => $"Applied gas volume change of {volume}",
+                    GasVolumeEdit.Set => $"Reached gas volume of {volume}",
+                    _ => limited > 0
+                        ? $"Reset host-occupied volume where the minimum gas volume allowed it. Gas volume reached {volume}"
+                        : $"Reset host-occupied volume. Gas volume reached {volume}"
+                };
+                string limit = limited > 0 ? $" The minimum gas volume limited {VoxelCount(limited)}." : string.Empty;
+                return $"{outcome} ({mode}) for {DescribeSelection(selection, target)}. Gas volume changed in {VoxelCount(changed)}." + limit;
+            });
+
+        applied = last;
+        return count;
+    }
+
+    private static int CountLimitedVolumeResets(AtmosSimulation target, VoxelCell[] selection)
+    {
+        int limited = 0;
+        foreach (var chunk in selection.GroupBy(static cell => cell.ChunkPosition))
+        {
+            if (!target.TryGetChunkSnapshot(
+                    new AtmosChunkHandle(chunk.Key), default, AtmosChunkSnapshotFields.OccupiedVolume, out var snapshot))
+                continue;
+
+            foreach (var cell in chunk)
+            {
+                if (snapshot.HostOccupiedVolume[cell.LocalIndex] < 0f)
+                    limited++;
+            }
+        }
+
+        return limited;
     }
 
     private int EditVoxels(
         IEnumerable<VoxelCell> cells,
         AtmosSimulationId? simulation,
         string action,
+        string outcome,
         Action<AtmosSimulation, VoxelCell> edit)
     {
-        return EditVoxelSet(
+        return ApplyVoxelSelection(
             cells,
             simulation,
             action,
-            (target, targets) =>
+            (target, cell) =>
             {
-                foreach (var cell in targets)
-                    edit(target, cell);
-            });
+                edit(target, cell);
+                return true;
+            },
+            (target, selection, _) => $"{outcome} {DescribeSelection(selection, target)}.");
     }
 
     private int EditVoxelSet(
         IEnumerable<VoxelCell> cells,
         AtmosSimulationId? simulation,
         string action,
+        string outcome,
         Action<AtmosSimulation, VoxelCell[]> edit)
     {
         return Guard(
-            "Could not edit the voxel selection",
+            $"Could not {action}{DescribeSimulationTarget(simulation)}",
             () =>
             {
                 ThrowIfInspecting();
@@ -928,10 +1022,86 @@ public sealed partial class WorkbenchSession
                 edit(target, targets);
 
                 if (targets.Length > 0)
-                    Info($"{action} {targets.Length} voxel{(targets.Length == 1 ? string.Empty : "s")}.");
+                    Info($"{outcome} {DescribeSelection(targets, target)}.");
 
                 return targets.Length;
             });
+    }
+
+    private int ApplyVoxelSelection(
+        IEnumerable<VoxelCell> cells,
+        AtmosSimulationId? simulation,
+        string action,
+        Func<AtmosSimulation, VoxelCell, bool> edit,
+        Func<AtmosSimulation, VoxelCell[], int, string> describeOutcome)
+    {
+        string failure = $"Could not {action}{DescribeSimulationTarget(simulation)}";
+        var (target, selection) = Guard(
+            failure,
+            () =>
+            {
+                ThrowIfInspecting();
+                return (RequireSimulation(simulation), cells.Distinct().ToArray());
+            });
+
+        int changed = 0;
+        foreach (var cell in selection)
+        {
+            try
+            {
+                if (edit(target, cell))
+                    changed++;
+            }
+            catch (Exception exception)
+            {
+                Failed(
+                    $"Could not {action} for {DescribeVoxel(cell, target)}. Applied to {VoxelCount(changed)} before stopping",
+                    exception);
+                throw;
+            }
+        }
+
+        if (selection.Length > 0)
+            Info(describeOutcome(target, selection, changed));
+
+        return selection.Length;
+    }
+
+    private string DescribeSelection(VoxelCell[] selection, AtmosSimulation target)
+    {
+        if (selection.Length == 1)
+            return DescribeVoxel(selection[0], target);
+
+        var chunks = selection.Select(static cell => cell.ChunkPosition).Distinct().Take(4).ToArray();
+        string positions = string.Join(", ", chunks.Take(3).Select(FormatChunk));
+        string more = chunks.Length > 3 ? " and other chunks" : string.Empty;
+        return $"{VoxelCount(selection.Length)} in {(chunks.Length == 1 ? "chunk" : "chunks")} {positions}{more}" +
+               DescribeSimulationTarget(target.Id);
+    }
+
+    private string DescribeVoxel(VoxelCell cell, AtmosSimulation target)
+    {
+        var dimensions = target.ChunkDimensions;
+        int x = cell.LocalIndex % dimensions.X;
+        int yz = cell.LocalIndex / dimensions.X;
+        int y = yz % dimensions.Y;
+        int z = yz / dimensions.Y;
+        return $"voxel ({x}, {y}, {z}) of {DescribeChunk(cell.ChunkPosition, target.Id)}";
+    }
+
+    private string DescribeChunk(Int3 position, AtmosSimulationId? simulation)
+    {
+        return $"chunk {FormatChunk(position)}{DescribeSimulationTarget(simulation)}";
+    }
+
+    private string DescribeSimulationTarget(AtmosSimulationId? simulation)
+    {
+        return (simulation ?? ActiveSimulationId) is { } id ? $" in '{GetSimulationName(id)}'" : string.Empty;
+    }
+
+    private static string VoxelCount(long count)
+    {
+        return $"{count} {(count == 1 ? "voxel" : "voxels")}";
     }
 
     private static string DescribeDisplacement(int classification, GasDisplacement displacement)

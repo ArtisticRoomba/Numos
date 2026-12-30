@@ -1,3 +1,5 @@
+no-simulation-loaded = No simulation is loaded.
+
 simulation-viewer-title = Numos Simulation Viewer
 
 slice-viewport-title = 2D Slice
@@ -16,9 +18,21 @@ toolbar-busy-seek = Seeking
 toolbar-busy-load-replay = Loading replay
 toolbar-busy-branch = Switching branch
 toolbar-busy-other = Working
+toolbar-next-stage = Next Stage
+toolbar-next-stage-tooltip = From a stage pause, waits for a different stage if more than one is enabled.
+toolbar-finish-pipeline = Finish Pipeline
+toolbar-finish-pipeline-tooltip = At a tick boundary, advances through the next tick that runs a stage.
+toolbar-full-round = Full Round
+toolbar-full-round-tooltip = From a stage pause, stops after the next run of that same stage.
+toolbar-pipeline-position = Tick { $tick } after { $stage }
+toolbar-pipeline-start = Start of tick
+toolbar-pipeline-end = End of tick
+toolbar-pipeline-stage = { $stage } ({ $position } of { $count })
+toolbar-pipeline-empty = No stages are enabled.
+pipeline-read-only-notice = Finish the pipeline to edit the simulation.
 layout-reset-menu = Reset Layout...
 layout-reset-title = Reset Layout?
-layout-reset-confirmation = All panels go back to their default positions, and closed panels reopen.
+layout-reset-confirmation = Closed panels will reopen.
 layout-reset-confirm = Reset Layout
 
 legend-pane-title = Legend

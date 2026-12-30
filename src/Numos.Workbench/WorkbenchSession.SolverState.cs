@@ -61,17 +61,21 @@ public sealed partial class WorkbenchSession
     public SolverEditResult AddSolver(string name, string? before = null, string? after = null, int interval = 0)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return Guard(
+        return GuardSolverLayoutEdit(
             $"Could not add solver '{name}'",
-            () =>
+            "Updated the solver pipeline.",
+            (world, _) =>
             {
-                var world = RequireWorld();
-                ThrowIfInspecting();
-                if (!AtmosSolverCatalog.TryGet(name, out _))
+                if (!AtmosSolverCatalog.TryGet(name, out AtmosSolverDescriptor? _))
                     return SolverEdited(false, $"The solver catalog has no solver named '{name}'.", WorkbenchLogLevel.Warn);
 
                 world.Solvers.Add(name, before, after, interval);
-                return SolverEdited(true, $"Added solver '{name}'.");
+                var steps = world.Solvers.Steps;
+                int index = 0;
+                while (steps[index].Name != name)
+                    index++;
+
+                return SolverEdited(true, SolverPipelineEditor.DescribeAddition(steps[index], index));
             });
     }
 
@@ -102,7 +106,7 @@ public sealed partial class WorkbenchSession
                 if (!world.Solvers.Unregister(name))
                     return SolverEdited(false, $"Solver '{name}' does not exist.", WorkbenchLogLevel.Warn);
 
-                return SolverEdited(true, $"Removed solver '{name}'.");
+                return SolverEdited(true, $"Removed solver stage '{name}'.");
             });
     }
 

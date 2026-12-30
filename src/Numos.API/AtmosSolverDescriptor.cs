@@ -207,8 +207,8 @@ public sealed class AtmosSolverDescriptor
     ///     empty when the stage reads none.
     /// </summary>
     /// <remarks>
-    ///     Tools such as the workbench use it to show, with the stage, the configurations that
-    ///     <c>AtmosConfig.SolverConfigurations</c> holds for these keys. Several stages can use one key.
+    ///     The Viewer uses these keys to link from the stage to its editors under Atmosphere settings.
+    ///     Several stages can use one key.
     ///     Numos does not make sure that a type is registered for a key, and the keys are not part of a checkpoint.
     /// </remarks>
     public IReadOnlyList<string> Configurations { get; }

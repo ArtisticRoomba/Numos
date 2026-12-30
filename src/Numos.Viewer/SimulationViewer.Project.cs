@@ -558,20 +558,19 @@ public partial class SimulationViewer
         var id = simulation.Id;
         var position = chunk.Position;
         string success = Locale.GetString(
-            "message-project-ignite-source-success",
+            "message-project-ignition-queued",
             ("pos", new Int3(x, y, z).ToString()),
             ("chunk", FormatChunkPosition(position)),
-            ("temperature", temperature.ToString("G", CultureInfo.InvariantCulture)));
+            ("temperature", temperature.ToString("G", CultureInfo.InvariantCulture)),
+            ("volume", volume.ToString("G", CultureInfo.InvariantCulture)));
 
         Send(
-            session =>
-            {
-                session.IgniteVoxel(session.GetCell(position, x, y, z, id), temperature, volume, id);
-                return true;
-            },
+            session => session.TryQueueVoxelIgnition(session.GetCell(position, x, y, z, id), temperature, volume, id),
             result => _document.VoxelFeedback = result.Exception is { } exception
                 ? new FeedbackMessage(DescribeFailure(exception), true)
-                : Report(success, false));
+                : result.Value
+                    ? new FeedbackMessage(success, false)
+                    : new FeedbackMessage(Locale.GetString("message-project-ignite-source-skipped"), true));
     }
 
     /// <summary>

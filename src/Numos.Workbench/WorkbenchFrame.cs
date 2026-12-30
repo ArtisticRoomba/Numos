@@ -31,6 +31,44 @@ public enum WorkbenchRunState
 }
 
 /// <summary>
+///     Selects where <see cref="WorkbenchHost.StepSolverPipeline" /> stops on the live head.
+/// </summary>
+public enum WorkbenchSolverStepMode
+{
+    /// <summary>
+    ///     Pauses after the next scheduled stage. From a stage pause, waits for a different stage if the pipeline
+    ///     has more than one enabled stage.
+    /// </summary>
+    NextStage,
+
+    /// <summary>
+    ///     Completes the current tick. Between ticks, completes the next tick that runs a stage.
+    /// </summary>
+    FinishPipeline,
+
+    /// <summary>
+    ///     From a stage pause, runs until the stage with that name finishes again.
+    /// </summary>
+    FullRound
+}
+
+/// <summary>
+///     Identifies the last stage that ran during a solver step.
+/// </summary>
+/// <param name="Tick">The tick that ran the stage.</param>
+/// <param name="StageNames">All stages enabled at the start of the tick, in execution order.</param>
+/// <param name="CompletedStageIndex">The zero-based index of the stage in <paramref name="StageNames" />.</param>
+/// <param name="IsInFlight">
+///     Whether the host is paused inside the tick. The world tick count and timeline still show the preceding
+///     tick until the host finishes this one.
+/// </param>
+public sealed record WorkbenchSolverPipelinePosition(
+    long Tick,
+    IReadOnlyList<string> StageNames,
+    int CompletedStageIndex,
+    bool IsInFlight);
+
+/// <summary>
 ///     An immutable view of a <see cref="WorkbenchSession" />, published by <see cref="WorkbenchHost" />.
 /// </summary>
 /// <remarks>
@@ -174,6 +212,11 @@ public sealed record WorkbenchFrame
     public required IReadOnlyList<AtmosWorldSolverStep> SolverSteps { get; init; }
 
     /// <summary>
+    ///     Shows where the solver step stopped, or <see langword="null" /> outside solver stepping.
+    /// </summary>
+    public WorkbenchSolverPipelinePosition? SolverPipeline { get; init; }
+
+    /// <summary>
     ///     The registered gases, indexed by gas id. The host makes the list again when the configuration of the world
     ///     changes.
     /// </summary>
@@ -189,7 +232,8 @@ public sealed record WorkbenchFrame
     ///     The standalone mixtures of the project world, in slot order. It is empty when no project is open.
     /// </summary>
     /// <remarks>
-    ///     The host rebuilds the list when the tick count, <see cref="WorkbenchSession.TimelineRevision" />, or
+    ///     The host rebuilds the list at each stage pause and when the tick count,
+    ///     <see cref="WorkbenchSession.TimelineRevision" />, or
     ///     <see cref="WorkbenchSession.MixtureRevision" /> changes. A paused project therefore reuses the same list.
     /// </remarks>
     public required IReadOnlyList<WorkbenchMixtureFrame> Mixtures { get; init; }
@@ -277,7 +321,7 @@ public sealed record WorkbenchSimulationFrame
     public required ImmutableDictionary<Int3, AtmosChunkSnapshot> Snapshots { get; init; }
 
     /// <summary>
-    ///     The tick count the snapshots were captured at.
+    ///     The tick count the snapshots were captured at. At a stage pause this includes the unfinished tick.
     /// </summary>
     public required long SnapshotTickCount { get; init; }
 
@@ -294,7 +338,8 @@ public sealed record WorkbenchSimulationFrame
     ///     The total gas in the simulation, or <see langword="null" /> when the frame was requested without gas totals.
     /// </summary>
     /// <remarks>
-    ///     The host sums it at most every 0.5 s of wall time, so it can lag <see cref="SnapshotTickCount" />.
+    ///     The host sums it at each stage pause and otherwise at most every 0.5 s of wall time, so it can lag
+    ///     <see cref="SnapshotTickCount" />.
     ///     <see cref="WorkbenchGasTotal.TickCount" /> says which tick it holds for.
     /// </remarks>
     public required WorkbenchGasTotal? GasTotal { get; init; }

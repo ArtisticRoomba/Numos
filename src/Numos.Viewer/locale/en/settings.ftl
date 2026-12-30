@@ -8,7 +8,7 @@ uncap-fps = Uncap FPS
 uncap-fps-tooltip = With VSync off, this can keep a CPU core busy drawing the UI.
 frame-rate-limit = Frame rate limit
 limit-fps-when-unfocused = Limit FPS when unfocused
-limit-fps-when-unfocused-tooltip = Lowers the frame rate while the window is in the background. The simulation still runs at full speed.
+limit-fps-when-unfocused-tooltip = Note that simulation still runs at full speed.
 unfocused-frame-rate = Unfocused frame rate
 vsync = VSync
 use-event-based-rendering = Redraw only on input while paused
@@ -33,6 +33,7 @@ language = Language
 imgui-layout-not-initialized-error = The layout can't be saved yet.
 imgui-layout-saved = Layout saved.
 imgui-layout-save-error = Could not save the layout
+imgui-layout-autosave-error = Could not autosave the layout
 imgui-layout-load-error = Could not load the saved layout
 
 side-top-left = Top left

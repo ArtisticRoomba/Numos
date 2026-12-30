@@ -113,6 +113,173 @@ public sealed class WorkbenchHostTests
             .ToArray();
     }
 
+    private static WorkbenchSession CreateSolverStepSession(int warmupTicks = 95)
+    {
+        var session = CreateSession(960);
+        session.AddChunk(default, 1);
+        session.AddVoxelGas(session.GetCell(default, 1, 1, 0), 0, 40f, 300f);
+        if (warmupTicks > 0)
+            session.Tick(warmupTicks, progressInterval: 0);
+
+        return session;
+    }
+
+    private static WorkbenchFrame WaitForPipelineFrame(WorkbenchHost host, Func<WorkbenchFrame, bool> matches)
+    {
+        WorkbenchFrame frame = host.Frame;
+        Assert.That(
+            SpinWait.SpinUntil(() =>
+            {
+                host.RequestFrame(AtmosChunkSnapshotFields.Pressure);
+                frame = host.Frame;
+                return matches(frame);
+            }, Timeout),
+            Is.True,
+            "The host did not publish the expected pipeline position.");
+
+        return frame;
+    }
+
+    private static bool IsPausedAfter(WorkbenchFrame frame, long tick, string stage)
+    {
+        return frame.SolverPipeline is { IsInFlight: true } pipeline && pipeline.Tick == tick &&
+               pipeline.StageNames[pipeline.CompletedStageIndex] == stage;
+    }
+
+    [Test]
+    public void NextStage_RunsRepeatedEulerPassesBeforeStoppingAtVacuumCleanup()
+    {
+        using var direct = CreateSolverStepSession(warmupTicks: 0);
+        direct.Tick(48, progressInterval: 0);
+
+        using var host = new WorkbenchHost(CreateSolverStepSession(warmupTicks: 0));
+        host.StepSolverPipeline(WorkbenchSolverStepMode.NextStage);
+        WaitForPipelineFrame(host, frame => IsPausedAfter(frame, 16, "euler-flow"));
+        host.StepSolverPipeline(WorkbenchSolverStepMode.NextStage);
+        var next = WaitForPipelineFrame(host, static frame => frame.SolverPipeline is { IsInFlight: true, Tick: > 16 });
+
+        Assert.That(next.SolverPipeline!.Tick, Is.EqualTo(48));
+        Assert.That(next.SolverPipeline.StageNames[next.SolverPipeline.CompletedStageIndex], Is.EqualTo("vacuum-cleanup"));
+
+        host.StepSolverPipeline(WorkbenchSolverStepMode.FinishPipeline);
+        WaitForPipelineFrame(host, static frame => frame.TickCount == 48 && frame.SolverPipeline?.IsInFlight != true);
+        Assert.That(Call(host, static session => session.World!.ComputeStateHash()), Is.EqualTo(direct.World!.ComputeStateHash()));
+    }
+
+    [Test]
+    public void NextStage_WithOneEnabledStageStopsAtItsNextRun()
+    {
+        using var host = new WorkbenchHost(CreateSession(960));
+        Call(host, static session =>
+        {
+            foreach (var stage in session.GetSolverSteps())
+            {
+                if (stage.Name != "euler-flow")
+                    session.SetSolverEnabled(stage.Name, false);
+            }
+
+            return 0;
+        });
+
+        host.StepSolverPipeline(WorkbenchSolverStepMode.NextStage);
+        WaitForPipelineFrame(host, frame => IsPausedAfter(frame, 16, "euler-flow"));
+        host.StepSolverPipeline(WorkbenchSolverStepMode.NextStage);
+        WaitForPipelineFrame(host, frame => IsPausedAfter(frame, 32, "euler-flow"));
+    }
+
+    [Test]
+    public void SolverSteps_AdvanceStagesAndPreserveCompletedTickReplay()
+    {
+        using var direct = CreateSolverStepSession();
+        direct.Tick(49, progressInterval: 0);
+        var expected = direct.World!.ComputeStateHash();
+        string[] expectedOperations = DescribeOperations(direct);
+
+        using var host = new WorkbenchHost(CreateSolverStepSession());
+        host.StepSolverPipeline(WorkbenchSolverStepMode.NextStage);
+        var euler = WaitForPipelineFrame(host, frame => IsPausedAfter(frame, 96, "euler-flow"));
+        host.StepSolverPipeline(WorkbenchSolverStepMode.NextStage);
+        var cleanup = WaitForPipelineFrame(host, frame => IsPausedAfter(frame, 96, "vacuum-cleanup"));
+
+        // Vacuum cleanup runs again at tick 144. The thermal stages do not run there.
+        host.StepSolverPipeline(WorkbenchSolverStepMode.FullRound);
+        var round = WaitForPipelineFrame(host, frame => IsPausedAfter(frame, 144, "vacuum-cleanup"));
+        host.StepSolverPipeline(WorkbenchSolverStepMode.FinishPipeline);
+        var finished = WaitForPipelineFrame(host, frame => frame.TickCount == 144 && frame.SolverPipeline?.IsInFlight != true);
+
+        var actual = Call(host, static session => session.World!.ComputeStateHash());
+        string[] actualOperations = Call(host, DescribeOperations);
+        string path = Path.Combine(_directory, "solver-steps");
+        Call(host, session => session.SaveReplay(path));
+        using var loader = new WorkbenchSession();
+        loader.InstallReplay(loader.LoadReplay(path + ".numos"));
+        loader.ReturnToHead();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(euler.TickCount, Is.EqualTo(95));
+            Assert.That(euler.Timeline!.Head.Tick, Is.EqualTo(95UL));
+            Assert.That(euler.Simulations.Single().SnapshotTickCount, Is.EqualTo(96));
+            Assert.That(cleanup.TickCount, Is.EqualTo(95));
+            Assert.That(round.TickCount, Is.EqualTo(143));
+            Assert.That(round.Timeline!.Head.Tick, Is.EqualTo(143UL));
+            Assert.That(finished.Timeline!.Head.Tick, Is.EqualTo(144UL));
+            Assert.That(actual, Is.EqualTo(expected));
+            Assert.That(actualOperations, Is.EqualTo(expectedOperations));
+            Assert.That(loader.World!.ComputeStateHash(), Is.EqualTo(expected));
+        });
+    }
+
+    [Test]
+    public void SolverStep_FinishesTheTickBeforeAQueuedEdit()
+    {
+        using var host = new WorkbenchHost(CreateSolverStepSession());
+        host.StepSolverPipeline(WorkbenchSolverStepMode.NextStage);
+        WaitForPipelineFrame(host, frame => IsPausedAfter(frame, 96, "euler-flow"));
+
+        var edit = Call(host, static session =>
+        {
+            session.SetVoxelTemperature(session.GetCell(default, 0, 0, 0), 320f);
+            return (session.World!.TickCount, LastOperation: session.Timeline!.Operations[^1]);
+        });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(edit.TickCount, Is.EqualTo(96));
+            Assert.That(edit.LastOperation.Position.Tick, Is.EqualTo(96UL));
+        });
+    }
+
+    [Test]
+    public void FinishPipeline_AtATickBoundaryCompletesTheNextScheduledPass()
+    {
+        using var host = new WorkbenchHost(CreateSession(960));
+        host.StepSolverPipeline(WorkbenchSolverStepMode.FinishPipeline);
+        var frame = WaitForPipelineFrame(host, static frame => frame.SolverPipeline is { IsInFlight: false });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(frame.TickCount, Is.EqualTo(16));
+            Assert.That(frame.SolverPipeline!.Tick, Is.EqualTo(16));
+            Assert.That(frame.Timeline!.Head.Tick, Is.EqualTo(16UL));
+        });
+    }
+
+    [Test]
+    public async Task Dispose_WakesAHostPausedInsideThePipeline()
+    {
+        var host = new WorkbenchHost(CreateSolverStepSession());
+        try
+        {
+            host.StepSolverPipeline(WorkbenchSolverStepMode.NextStage);
+            WaitForPipelineFrame(host, frame => IsPausedAfter(frame, 96, "euler-flow"));
+        }
+        finally
+        {
+            await Task.Run(host.Dispose).WaitAsync(Timeout);
+        }
+    }
+
     [Test]
     public void Script_GivesTheSameStateThroughTheHostAsDirectly()
     {
@@ -301,6 +468,50 @@ public sealed class WorkbenchHostTests
             Assert.That(errorsAfter, Is.EqualTo(errorsBefore + 1));
             Assert.That(StepAndWait(host, 2).Value, Is.EqualTo(2));
         });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TickFailure_ReportsTheCompletedPositionAndStopsRunning(bool realtime)
+    {
+        const string stageName = "numos-workbench-tests/logging/tick-failure";
+        AtmosSolverCatalog.Register(new AtmosSolverDescriptor(
+            stageName, typeof(SecondTickFailure), static () => new SecondTickFailure(), interval: 1));
+        using var host = new WorkbenchHost(CreateSession());
+        Call(host, session => session.AddSolver(stageName));
+
+        if (realtime)
+        {
+            host.Run();
+            WaitFor(host, () => host.Log.UnseenErrorCount > 0);
+        }
+        else
+        {
+            Assert.That(StepAndWait(host, 5).Succeeded, Is.False);
+        }
+
+        var frame = NextFrame(host);
+        var error = host.Log.Snapshot().Single(entry => entry.Level == WorkbenchLogLevel.Error);
+        Assert.Multiple(() =>
+        {
+            Assert.That(frame.TickCount, Is.EqualTo(1));
+            Assert.That(frame.RunState, Is.EqualTo(WorkbenchRunState.Paused));
+            Assert.That(error.Tick, Is.EqualTo(1));
+            Assert.That(error.Branch, Is.EqualTo("main"));
+            Assert.That(error.Message, Does.StartWith(realtime
+                    ? "Paused simulation at tick 1"
+                    : "Step stopped at tick 1 after completing 1 of 5 ticks")
+                .And.Contain("Test solver failed on tick 2."));
+        });
+    }
+
+    private sealed class SecondTickFailure : IAtmosWorldSolver
+    {
+        public void Solve(AtmosWorldSolverContext context)
+        {
+            if (context.TickCount == 2)
+                throw new InvalidOperationException("Test solver failed on tick 2.");
+        }
     }
 
     [Test]

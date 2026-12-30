@@ -1724,12 +1724,19 @@ public sealed class AtmosWorldSolverPipeline
     ///         stage that requested none, this costs one flag read.
     ///     </para>
     /// </remarks>
-    internal void Execute(WorldSolverRegistration[] steps, AtmosSolverTickScope scope)
+    internal void Execute(
+        WorldSolverRegistration[] steps,
+        AtmosSolverTickScope scope,
+        Action<AtmosWorldStageBoundary>? observer)
     {
         long tick = (long)_world.TickCount + 1;
         int tickRate = _world.TickRate;
-        foreach (var step in steps)
+        var stageNames = observer is null
+            ? null
+            : Array.AsReadOnly(Array.ConvertAll(steps, static step => step.Name));
+        for (int index = 0; index < steps.Length; index++)
         {
+            var step = steps[index];
             if (tick < step.NextDueTick)
                 continue;
 
@@ -1763,6 +1770,8 @@ public sealed class AtmosWorldSolverPipeline
                     $"The solver stage '{step.Name}' returned with a transfer batch open. Call " +
                     "AtmosTransferBatch.Apply before the stage returns.");
             }
+
+            observer?.Invoke(new AtmosWorldStageBoundary(tick, stageNames!, index));
         }
     }
 
@@ -2219,6 +2228,11 @@ public sealed class AtmosWorldSolverPipeline
         }
     }
 }
+
+internal readonly record struct AtmosWorldStageBoundary(
+    long Tick,
+    IReadOnlyList<string> StageNames,
+    int CompletedStageIndex);
 
 internal sealed class WorldSolverRegistration
 {

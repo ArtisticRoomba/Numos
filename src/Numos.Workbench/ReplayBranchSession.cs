@@ -36,6 +36,8 @@ public sealed class ReplayBranchSession
 
     public int SelectedBranchId => _selectedBranch.Id;
 
+    internal string SelectedBranchName => _selectedBranch.Name;
+
     public int BranchCount => _branches.Count;
 
     public ulong MaximumHeadTick => _branches.Max(branch => GetHead(branch).Tick);

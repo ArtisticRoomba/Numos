@@ -44,6 +44,26 @@ public sealed class GasCatalogReplacementTests
     }
 
     [Test]
+    public void ReactionOnlyImport_LogsTheSourceAndAppliedValues()
+    {
+        using var session = CreateSession();
+        const string reaction = "reactions:\n  - kind: standard\n    inputs: {A: 1}\n    outputs: {B: 1}\n";
+        session.ReplaceGasCatalog(Read(Document("A", "B", "C") + reaction + "    energyJPerMol: 100\n"));
+        var catalog = Read(Document("A", "B", "C") + reaction + "    energyJPerMol: 200\n");
+
+        int before = session.Log.Snapshot().Length;
+        session.ReplaceGasCatalog(catalog, "updated.yaml");
+        var import = session.Log.Snapshot().Skip(before).Single();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(session.GetReactions().Single().EnergyBalance, Is.EqualTo(200));
+            Assert.That(import.Message, Does.StartWith("Imported gas definitions from 'updated.yaml'.")
+                .And.Contain("Reaction 0").And.Contain("Energy balance changed from 100 J/mol to 200 J/mol."));
+        });
+    }
+
+    [Test]
     public void ReorderedCatalogPreservesGasAmountsAcrossGridsAndMixtures()
     {
         using var session = CreateSession();
@@ -81,9 +101,14 @@ public sealed class GasCatalogReplacementTests
 
         var before = session.World!.ComputeStateHash();
         int operations = session.Timeline!.Operations.Count;
-        var error = Assert.Throws<InvalidOperationException>(() => session.ReplaceGasCatalog(Read(Document(incoming, "A"))));
+        int logCount = session.Log.Snapshot().Length;
+        var error = Assert.Throws<InvalidOperationException>(
+            () => session.ReplaceGasCatalog(Read(Document(incoming, "A")), "replacement.yaml"));
+        var entry = session.Log.Snapshot().Skip(logCount).Single();
 
         Assert.That(error!.Message, Does.Contain(chunk ? "chunk" : "Mixture").And.Contain("'C'"));
+        Assert.That(entry.Message, Does.StartWith("Could not import gas definitions from 'replacement.yaml':")
+            .And.Contain(error.Message));
         Assert.That(session.World.ComputeStateHash(), Is.EqualTo(before));
         Assert.That(session.Config!.GasRegistry.Count, Is.EqualTo(3));
         Assert.That(session.Timeline.Operations.Count, Is.EqualTo(operations));

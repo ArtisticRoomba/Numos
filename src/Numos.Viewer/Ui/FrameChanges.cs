@@ -30,6 +30,7 @@ internal static class FrameChanges
                previous.BusyLabel != current.BusyLabel ||
                previous.BusyProgress != current.BusyProgress ||
                previous.TickCount != current.TickCount ||
+               previous.SolverPipeline != current.SolverPipeline ||
                previous.TimelineRevision != current.TimelineRevision ||
                previous.DefinitionRevision != current.DefinitionRevision ||
                previous.SimulationCollectionRevision != current.SimulationCollectionRevision ||

@@ -395,7 +395,7 @@ public partial class SimulationViewer
             RequestCreateProject();
         else if (ctrl && ImGui.IsKeyPressed(ImGuiKey.O, false))
             RequestOpenReplay();
-        else if (ctrl && hasProject && ImGui.IsKeyPressed(ImGuiKey.S, false))
+        else if (ctrl && hasProject && !IsTimelineNavigationBlocked && ImGui.IsKeyPressed(ImGuiKey.S, false))
             RequestSaveReplay();
         else if (ctrl && hasProject && ImGui.IsKeyPressed(ImGuiKey.W, false))
             RequestCloseProject();
@@ -415,17 +415,19 @@ public partial class SimulationViewer
                 if (ImGuiExtensions.MenuItemWithShortcut($"{Icons.FolderOpen} {Locale.GetString("open-replay")}", "Ctrl+O"))
                     RequestOpenReplay();
 
-                ImGui.BeginDisabled(!_frame.HasProject || IsBusy);
+                ImGui.BeginDisabled(!_frame.HasProject || IsTimelineNavigationBlocked);
                 if (ImGuiExtensions.MenuItemWithShortcut($"{Icons.Save} {Locale.GetString("save-replay")}", "Ctrl+S"))
                     RequestSaveReplay();
 
+                ImGui.EndDisabled();
+                ImGui.BeginDisabled(!_frame.HasProject || IsBusy);
                 if (ImGuiExtensions.MenuItemWithShortcut($"{Icons.X} {Locale.GetString("close-project")}", "Ctrl+W"))
                     RequestCloseProject();
 
                 ImGui.EndDisabled();
 
                 ImGui.Separator();
-                ImGui.BeginDisabled(!_frame.HasProject || IsBusy || _outstandingCommands > 0);
+                ImGui.BeginDisabled(!_frame.HasProject || IsTimelineNavigationBlocked || _outstandingCommands > 0);
                 ImGui.BeginDisabled(IsInspecting);
                 if (ImGui.MenuItem(Locale.GetString("catalog-import")))
                     PickCatalogImport();
@@ -734,12 +736,6 @@ public partial class SimulationViewer
         ImGui.Checkbox($"##{id}-2d", ref show2D);
     }
 
-    /// <summary>
-    ///     Draws the reset button, the <see cref="AtmosConfig" /> members, and one section for each solver
-    ///     configuration key of the configuration draft.
-    /// </summary>
-    /// <param name="config">The draft to show.</param>
-    /// <param name="inspecting">Whether editing is blocked.</param>
     private void RenderAtmosConfigEditor(AtmosConfig config, bool inspecting)
     {
         ImGui.BeginDisabled(inspecting);
@@ -748,66 +744,43 @@ public partial class SimulationViewer
 
         ImGui.EndDisabled();
 
-        DrawFeedback(_document.ConfigurationFeedback);
+        DrawConfigurationFeedback(TreeNodeId.AtmosConfiguration);
         ImGui.Separator();
 
         // Every apply is a recorded replay operation, so typed values wait for Enter or focus loss instead of
         // recording each keystroke.
-        ImGui.SeparatorText(ConfigLabels.GetSectionTitle(ConfigLabelKind.Config, ConfigLabels.AtmosKey));
-        RenderConfigMembers(null, AtmosConfigEditor.GetAtmosConfigMembers(config), inspecting);
-        foreach (var configuration in AtmosConfigEditor.GetSolverConfigurations(config))
-            RenderSolverConfiguration(config, configuration, inspecting);
+        RenderConfigMembers(TreeNodeId.AtmosConfiguration, AtmosConfigEditor.GetAtmosConfigMembers(config), inspecting);
     }
 
-    /// <summary>
-    ///     Draws the sections of the solver configuration keys a stage reads, in the order of
-    ///     <paramref name="keys" />.
-    /// </summary>
-    private void RenderSolverConfigurations(IReadOnlyList<string> keys, bool inspecting)
+    private void RenderSolverConfigurationEditor(AtmosConfig config, TreeNode node, bool inspecting)
     {
-        if (keys.Count == 0 || _document.ConfigDraft.Value is not { } config)
-            return;
-
-        var configurations = AtmosConfigEditor.GetSolverConfigurations(config);
-        foreach (string key in keys)
-        {
-            RenderSolverConfiguration(
-                config,
-                configurations.FirstOrDefault(entry => entry.Key == key) ?? new WorkbenchSolverConfiguration(key, false, []),
-                inspecting);
-        }
-    }
-
-    private void RenderSolverConfiguration(AtmosConfig config, WorkbenchSolverConfiguration configuration, bool inspecting)
-    {
-        string key = configuration.Key;
-        string title = ConfigLabels.GetSectionTitle(ConfigLabelKind.Config, key);
-        ImGui.PushID(key);
-        ImGui.SeparatorText(title);
+        string key = node.Id.Key;
+        var configuration = AtmosConfigEditor.GetSolverConfigurations(config).FirstOrDefault(entry => entry.Key == key);
         if (AtmosConfigEditor.DiffersFromDefault(config, key))
         {
             ImGui.BeginDisabled(inspecting);
             if (ImGui.SmallButton(Locale.GetString("config-section-reset")))
-                ResetSolverConfiguration(key, title);
+                ResetSolverConfiguration(node);
 
             ImGui.EndDisabled();
         }
 
-        if (configuration.Members.Count == 0)
-            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("config-section-no-members", ("key", key)));
+        DrawConfigurationFeedback(node.Id);
+        if (configuration is { Members.Count: > 0 })
+            RenderConfigMembers(node.Id, configuration.Members, inspecting);
         else
-            RenderConfigMembers(key, configuration.Members, inspecting);
-
-        ImGui.PopID();
+            ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("config-section-no-members", ("key", key)));
     }
 
-    /// <summary>
-    ///     Draws a label and an editor for each member of one configuration section. A <see langword="null" />
-    ///     solver key identifies the <see cref="AtmosConfig" /> members.
-    /// </summary>
-    private void RenderConfigMembers(string? solverKey, IReadOnlyList<WorkbenchStateMember> members, bool inspecting)
+    private void DrawConfigurationFeedback(TreeNodeId owner, string? member = null)
     {
-        string labelKey = solverKey ?? ConfigLabels.AtmosKey;
+        if (!IsInspecting && _document.ConfigurationFeedback.TryGetValue(owner, out var feedback) && feedback.Member == member)
+            DrawFeedback(feedback.Message);
+    }
+
+    private void RenderConfigMembers(TreeNodeId owner, IReadOnlyList<WorkbenchStateMember> members, bool inspecting)
+    {
+        string labelKey = owner.Kind == TreeNodeKind.AtmosConfiguration ? ConfigLabels.AtmosKey : owner.Key;
         foreach (var member in members)
         {
             ImGui.PushID(member.Name);
@@ -826,11 +799,12 @@ public partial class SimulationViewer
                     rejected,
                     out string? value,
                     out bool reverted))
-                SetConfigMember(solverKey, member, draftId, value);
+                SetConfigMember(owner, labelKey, member, draftId, value);
             else if (reverted)
                 _document.ConfigFieldErrors.Remove(draftId);
 
             ImGuiExtensions.Feedback(_document.ConfigFieldErrors.GetValueOrDefault(draftId), true);
+            DrawConfigurationFeedback(owner, member.Name);
             ImGui.PopID();
         }
     }
@@ -939,7 +913,7 @@ public partial class SimulationViewer
         }
 
         ImGui.EndDisabled();
-        return changed;
+        return changed && !inspecting;
     }
 
     // A float or double member gets a slider if its range has two inclusive, finite limits. The slider can get to an
@@ -960,18 +934,14 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Writes one member into the configuration draft and sends a copy of the draft to the host. A value the
-    ///     member rejects stays in the field, with the error below it. A <see langword="null" /> solver key identifies
-    ///     an
-    ///     <see cref="AtmosConfig" /> member.
+    ///     Keeps invalid text in the field so the user can correct it.
     /// </summary>
-    private void SetConfigMember(string? solverKey, WorkbenchStateMember member, string draftId, string? value)
+    private void SetConfigMember(TreeNodeId owner, string labelKey, WorkbenchStateMember member, string draftId, string? value)
     {
         if (_document.ConfigDraft.Value is not { } config)
             return;
 
-        _document.ConfigurationFeedback = null;
-        string labelKey = solverKey ?? ConfigLabels.AtmosKey;
+        _document.ConfigurationFeedback.Remove(owner);
         if (ConfigLabels.Validate(ConfigLabelKind.Config, labelKey, member, value) is { } invalid)
         {
             _document.ConfigTextDrafts[draftId] = value!;
@@ -982,9 +952,9 @@ public partial class SimulationViewer
         WorkbenchStateMember result;
         try
         {
-            result = solverKey == null
+            result = owner.Kind == TreeNodeKind.AtmosConfiguration
                 ? AtmosConfigEditor.SetAtmosConfigMember(config, member.Name, value)
-                : AtmosConfigEditor.SetSolverConfigurationMember(config, solverKey, member.Name, value);
+                : AtmosConfigEditor.SetSolverConfigurationMember(config, owner.Key, member.Name, value);
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException)
         {
@@ -999,11 +969,12 @@ public partial class SimulationViewer
         _document.ConfigFieldErrors.Remove(draftId);
         string label = ConfigLabels.GetLabel(ConfigLabelKind.Config, labelKey, member);
         string shown = ConfigLabels.GetUnit(result) is { } unit ? $"{result.Text} {unit}" : result.Text;
-        ApplyConfigDraft(label, Locale.GetString("config-field-set-feedback", ("field", label), ("value", shown)));
+        ApplyConfigDraft(owner, member.Name, label, Locale.GetString("config-field-set-feedback", ("field", label), ("value", shown)));
     }
 
-    private void ResetSolverConfiguration(string key, string title)
+    private void ResetSolverConfiguration(TreeNode node)
     {
+        string key = node.Id.Key;
         if (_document.ConfigDraft.Value is not { } config || !AtmosConfigEditor.ResetSolverConfigurationMembers(config, key))
             return;
 
@@ -1016,7 +987,7 @@ public partial class SimulationViewer
                      .ToArray())
             _document.ConfigFieldErrors.Remove(draftId);
 
-        ApplyConfigDraft(title, Locale.GetString("config-section-reset-feedback", ("section", title)));
+        ApplyConfigDraft(node.Id, null, node.Label, Locale.GetString("config-section-reset-feedback", ("section", node.Label)));
     }
 
     // The ArgumentException of the editor puts the parameter name after its message. That name has no meaning in the
@@ -1036,7 +1007,8 @@ public partial class SimulationViewer
         ClearConfigurationDrafts();
 
         // The reset is one SetAtmosConfig call, so the Timeline records all of the reset as one operation.
-        var configDraft = _document.ConfigDraft;
+        var document = _document;
+        var configDraft = document.ConfigDraft;
         int token = configDraft.BeginExternalApply();
         Send(
             static session =>
@@ -1047,7 +1019,10 @@ public partial class SimulationViewer
             result =>
             {
                 configDraft.EndApply(token, result.Succeeded);
-                _document.ConfigurationFeedback = result.Exception switch
+                if (result.Succeeded)
+                    document.ConfigurationFeedback.Clear();
+
+                var feedback = result.Exception switch
                 {
                     null => new FeedbackMessage(Locale.GetString("reset-configuration-success"), false),
                     ConfigurationRejectedException rejected => new FeedbackMessage(
@@ -1057,6 +1032,7 @@ public partial class SimulationViewer
                         Locale.GetString("reset-configuration-failure", ("reason", DescribeFailure(exception))),
                         true)
                 };
+                document.ConfigurationFeedback[TreeNodeId.AtmosConfiguration] = (null, feedback);
             });
     }
 
@@ -1064,11 +1040,14 @@ public partial class SimulationViewer
     ///     Sends a copy of the draft to the host. The draft keeps the edit until the host answers. A rejected edit
     ///     makes the draft reload the applied configuration.
     /// </summary>
+    /// <param name="owner">The Properties editor that shows the result.</param>
+    /// <param name="member">The member beside the result, or <see langword="null" /> for a group reset.</param>
     /// <param name="field">The label that the error message names.</param>
     /// <param name="success">The feedback that shows when the host applies the copy.</param>
-    private void ApplyConfigDraft(string field, string success)
+    private void ApplyConfigDraft(TreeNodeId owner, string? member, string field, string success)
     {
-        var configDraft = _document.ConfigDraft;
+        var document = _document;
+        var configDraft = document.ConfigDraft;
         (var candidate, int token) = configDraft.BeginApply();
         Send(
             session => (Applied: session.TryApplyConfiguration(candidate, out string? error), Error: error),
@@ -1077,11 +1056,12 @@ public partial class SimulationViewer
                 bool applied = result is { Succeeded: true, Value.Applied: true };
                 configDraft.EndApply(token, applied);
                 string? error = result.Exception is { } exception ? DescribeFailure(exception) : result.Value.Error;
-                _document.ConfigurationFeedback = applied
+                var feedback = applied
                     ? new FeedbackMessage(success, false)
                     : new FeedbackMessage(
                         Locale.GetString("config-field-apply-error", ("field", field), ("error", error)),
                         true);
+                document.ConfigurationFeedback[owner] = (member, feedback);
             });
     }
 
@@ -1921,7 +1901,7 @@ public partial class SimulationViewer
         var state = GetVoxelFaceState(address);
         ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("face-factors"));
         ImGuiExtensions.QuestionTooltip(Locale.GetString("face-factors-tooltip"));
-        if (state == null)
+        if (state == null && !IsPipelineInteractionBlocked)
         {
             ImGui.SameLine();
             ImGuiExtensions.TextColoredUnformatted(ViewerTheme.SecondaryText, Locale.GetString("face-factors-pending"));
