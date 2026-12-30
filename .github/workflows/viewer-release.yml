@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-14 ]
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
 
     steps:
       - name: Check out tagged source
@@ -104,7 +104,7 @@ jobs:
           - os: windows-latest
             rid: win-x64
             archive_extension: zip
-          - os: macos-14
+          - os: macos-latest
             rid: osx-arm64
             archive_extension: tar.gz
 
